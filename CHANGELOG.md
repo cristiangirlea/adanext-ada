@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-26
+
+### Changed
+
+- core: a conversation loop and a provider layer, with coding work delegated to hrn (#11)
+- memory: sessions, per-user profiles, local search and hrn knowledge (#12)
+- approvals: ask on the user's surface before any write or send (#13)
+- channels: a host for channel plugins, with pairing and approvals by buttons (#14)
+- schedule: scheduled jobs that deliver their result to a channel (#15)
+- learning: proposals from finished conversations and runs, kept only through a gate (#21)
+
+[Unreleased]: https://github.com/cristiangirlea/adanext-ada/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/cristiangirlea/adanext-ada/releases/tag/v0.1.0
