@@ -372,8 +372,7 @@ func TestLearningSweepUsesLatestOriginAndOnlyNewProposals(t *testing.T) {
 	c.app = &app
 	c.settings.Learning.ProposeEvery = 350 * time.Millisecond
 	c.settings.SessionIdle = 100 * time.Millisecond
-	start := time.Now()
-	c.startLearning(io.Discard)
+	// Finish the session before the sweep can run, so no sweep sees it half written.
 	second := writer.session("another", "echo", "latest", "reader")
 	msg := provider.Message{Role: "user", Content: []provider.Block{{Type: "text", Text: "more"}}}
 	for _, room := range []string{"earlier", "latest"} {
@@ -381,6 +380,8 @@ func TestLearningSweepUsesLatestOriginAndOnlyNewProposals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	start := time.Now()
+	c.startLearning(io.Discard)
 	for range 2 {
 		d := c.delivery()
 		if d.ChatID != "latest" || time.Since(start) < c.settings.Learning.ProposeEvery {
