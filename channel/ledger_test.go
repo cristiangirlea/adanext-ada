@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,6 +125,31 @@ func TestManifestMustMatchSettings(t *testing.T) {
 		}
 		if _, err := ch.Manifest(); err == nil {
 			t.Fatalf("accepted %s", input)
+		}
+	}
+}
+
+func TestManifestRefusesHRNCredentials(t *testing.T) {
+	ch := Settings{Name: "echo", Path: filepath.Join(t.TempDir(), "bin")}
+	names := []string{"HRN_OPERATOR_TOKEN", "HRN_TENANT_TOKEN", "HRN_WORKER_TOKEN", "HRN_OPERATOR_TOKEN_FILE"}
+	if runtime.GOOS == "windows" {
+		names = append(names, "Hrn_Operator_Token", "hrn_tenant_token")
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(ch.Path), "channel.json"), []byte(`{"name":"echo","secret_env":"`+name+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ch.Manifest()
+		if err == nil || !strings.Contains(err.Error(), "secret_env") || strings.Contains(err.Error(), name) {
+			t.Fatalf("manifest naming %s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"HRN", "HRNX_TOKEN", "ADA_HRN_TOKEN"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(ch.Path), "channel.json"), []byte(`{"name":"echo","secret_env":"`+name+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ch.Manifest(); err != nil {
+			t.Fatalf("refused %s: %v", name, err)
 		}
 	}
 }

@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 
 - hrn: delegated tasks no longer inherit `HRN_OPERATOR_TOKEN`; no hrn process Ada starts gets operator rights (#18)
+- channels: a plugin manifest that asks for an hrn variable (`HRN_OPERATOR_TOKEN`, `HRN_TENANT_TOKEN` or any other `HRN_` name) as its secret is refused, and the plugin does not start (#25)
 
 ## [0.1.0] - 2026-11-26
 

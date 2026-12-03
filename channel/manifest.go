@@ -70,8 +70,13 @@ func (s Settings) Manifest() (Manifest, error) {
 	if m.SecretEnv != "" && !envName.MatchString(m.SecretEnv) {
 		return m, fmt.Errorf("invalid secret_env in channel.json")
 	}
+	// A chat plugin has no use for hrn's tokens or token files, so no manifest may claim an hrn variable.
+	if prefix := m.SecretEnv[:min(len(m.SecretEnv), 4)]; prefix == "HRN_" || runtime.GOOS == "windows" && strings.EqualFold(prefix, "HRN_") {
+		return m, fmt.Errorf("secret_env in channel.json names an hrn credential, which a plugin never receives")
+	}
 	return m, nil
 }
+
 func (m Manifest) environment(excluded []string) ([]string, error) {
 	blocked := func(name string) bool {
 		return slices.ContainsFunc(excluded, func(k string) bool { return k == name || runtime.GOOS == "windows" && strings.EqualFold(k, name) })

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,8 +41,10 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 		addr := os.Getenv("ADA_FAKE_SERVICE")
-		if addr == "" {
-			addr = os.Getenv("ADA_FAKE_SECOND")
+		for _, name := range []string{"ADA_FAKE_SECOND", "HRN_OPERATOR_TOKEN", "HRN_TENANT_TOKEN"} {
+			if addr == "" {
+				addr = os.Getenv(name)
+			}
 		}
 		conn, err := net.DialTimeout("tcp", addr, time.Second)
 		if err != nil {
@@ -927,7 +930,11 @@ func TestServeCancellationKillsPluginTree(t *testing.T) {
 }
 
 func TestFatalChannelLeavesOtherChannelServing(t *testing.T) {
-	for _, fault := range []string{"missing-manifest", "wrong-manifest", "wrong-name", "wrong-kind", "wrong-protocol"} {
+	faults := []string{"missing-manifest", "wrong-manifest", "manifest-operator-secret", "manifest-tenant-secret", "wrong-name", "wrong-kind", "wrong-protocol"}
+	if runtime.GOOS == "windows" {
+		faults = append(faults, "manifest-mixed-case-secret")
+	}
+	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
 			f := newFixture(t)
 			f.manifest()
@@ -943,12 +950,17 @@ func TestFatalChannelLeavesOtherChannelServing(t *testing.T) {
 			defer listener.Close()
 			t.Setenv("ADA_FAKE_SECOND", listener.Addr().String())
 			bad := &fixture{t: t, name: "bad", listener: listener}
-			manifest := "bad"
+			manifest, secret := "bad", "ADA_FAKE_SECOND"
 			if fault == "wrong-manifest" {
 				manifest = "other"
 			}
+			// The fake plugin dials its secret, so a started plugin would reach the listener.
+			if name, ok := map[string]string{"manifest-operator-secret": "HRN_OPERATOR_TOKEN", "manifest-tenant-secret": "HRN_TENANT_TOKEN", "manifest-mixed-case-secret": "Hrn_Operator_Token"}[fault]; ok {
+				secret = name
+				t.Setenv(strings.ToUpper(name), listener.Addr().String())
+			}
 			if fault != "missing-manifest" {
-				if err := os.WriteFile(filepath.Join(badDir, "channel.json"), []byte(fmt.Sprintf(`{"name":%q,"secret_env":"ADA_FAKE_SECOND"}`, manifest)), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(badDir, "channel.json"), []byte(fmt.Sprintf(`{"name":%q,"secret_env":%q}`, manifest, secret)), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -978,11 +990,21 @@ func TestFatalChannelLeavesOtherChannelServing(t *testing.T) {
 			if d := f.delivery(); d.Text != "model answer" {
 				t.Fatal(d)
 			}
+			if strings.HasSuffix(fault, "-secret") {
+				if got, err := f.cli("channels"); err != nil || !strings.Contains(got, "hrn credential") || strings.Contains(strings.ToUpper(got), "HRN_") {
+					t.Fatalf("channels: %q %v", got, err)
+				}
+				listener.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second))
+				if conn, err := listener.Accept(); err == nil {
+					conn.Close()
+					t.Fatal("plugin started with an hrn credential")
+				}
+			}
 			f.kill()
 			f.connect("unexpected")
 			select {
 			case err := <-f.done:
-				if err == nil || !strings.Contains(err.Error(), "channel bad:") || !strings.Contains(err.Error(), "channel echo:") {
+				if err == nil || !strings.Contains(err.Error(), "channel bad:") || !strings.Contains(err.Error(), "channel echo:") || strings.HasSuffix(fault, "-secret") && !strings.Contains(err.Error(), "hrn credential") {
 					t.Fatalf("missing fatal channel diagnostics: %v", err)
 				}
 			case <-time.After(4 * time.Second):
