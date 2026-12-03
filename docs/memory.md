@@ -70,7 +70,8 @@ To enable the read-only `search_knowledge` tool, configure all five fields:
 
 Ada runs `hrn knowledge search` with a private temporary request file and
 removes it afterwards. hrn reads `HRN_TENANT_TOKEN` and `HRN_SERVER_URL` from
-its environment. Ada filters configured provider key variables before launch.
+its environment. Ada filters configured provider key variables and
+`HRN_OPERATOR_TOKEN` before launch.
 Memory stays on the machine except for content sent in configured model
 requests and hrn's own calls. Each CLI subcommand accepts `-config FILE`
 before its positional arguments.

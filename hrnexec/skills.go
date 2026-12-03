@@ -18,15 +18,10 @@ type RunEvidence struct {
 	Result struct{ Status, Final string }
 }
 
-func reviewEnvironment(opts Options) Options {
-	opts.WithoutEnv = append(slices.Clone(opts.WithoutEnv), "HRN_OPERATOR_TOKEN")
-	return opts
-}
-
 func ShowRun(ctx context.Context, opts Options, timeout time.Duration, runID string) (RunEvidence, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	data, err := runReport(ctx, reviewEnvironment(opts), "", 32<<20, nil, "show", "--json", runID)
+	data, err := runReport(ctx, opts, "", 32<<20, nil, "show", "--json", runID)
 	var response struct{ Record RunEvidence }
 	if ctx.Err() != nil {
 		return RunEvidence{}, ctx.Err()
@@ -55,7 +50,7 @@ func EvalSetup(ctx context.Context, opts Options, dir, base, path, spec string, 
 	args := []string{"eval", "setup", "--base", base, "--paths", path, "--json"}
 	args = append(args, split...)
 	args = append(args, spec)
-	data, err := runReport(ctx, reviewEnvironment(opts), dir, 1<<20, progress, args...)
+	data, err := runReport(ctx, opts, dir, 1<<20, progress, args...)
 	var report EvalReport
 	if err == nil {
 		err = json.Unmarshal(data, &report)
