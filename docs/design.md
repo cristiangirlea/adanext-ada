@@ -56,7 +56,12 @@ Provider redirects are refused so the request stays on the configured endpoint.
   backend requires `allow_metered`.
   The optional purpose is one of `review`, `debug`, `implement`, `refactor`,
   `test`, `research`, `plan` or `ops`. Ada removes every configured
-  `api_key_env` variable from hrn's environment. On Windows, delegation
+  `api_key_env` variable from hrn's environment. Every hrn process Ada
+  starts (delegation, knowledge search, and the knowledge and skill reviews)
+  also runs without `HRN_OPERATOR_TOKEN`, so no task holds operator rights.
+  The rest of Ada's environment passes on, including `HRN_TENANT_TOKEN`,
+  `HRN_SERVER_URL` and `HRN_HOME` (replaced by `hrn.home` when that is
+  set). On Windows, delegation
   refuses to launch if a provider names `SYSTEMROOT` as its key variable.
   Protocol errors include the available stderr tail.
 - Configured MCP stdio servers must declare a `read` or `write` effect. Their tools are

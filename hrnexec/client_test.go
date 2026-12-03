@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -118,6 +119,20 @@ func TestRunFiltersEnvironment(t *testing.T) {
 	}
 }
 
+func TestRunDropsOperatorToken(t *testing.T) {
+	t.Setenv("ADA_TEST_HRN", "operator_env")
+	name := "HRN_OPERATOR_TOKEN"
+	if runtime.GOOS == "windows" {
+		name = "Hrn_Operator_Token"
+	}
+	t.Setenv(name, "fake operator")
+	t.Setenv("HRN_TENANT_TOKEN", "fake tenant")
+	result, err := Run(t.Context(), Options{HRNPath: os.Args[0]}, Task{Prompt: "do this", Mode: "readonly"}, nil)
+	if err != nil || result.Status != "ok" {
+		t.Fatalf("Run = %+v, %v", result, err)
+	}
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv("ADA_TEST_HRN") == "grandchild" {
 		time.Sleep(30 * time.Second)
@@ -159,6 +174,12 @@ func runHelperProcess(scenario string) {
 		_, second := os.LookupEnv("ADA_TEST_HRN_SECOND_KEY")
 		if first || second || os.Getenv("ADA_TEST_HRN_KEEP") != "keep" {
 			fmt.Fprintln(os.Stderr, "unexpected hrn environment")
+			os.Exit(2)
+		}
+	case "operator_env":
+		_, operator := os.LookupEnv("HRN_OPERATOR_TOKEN")
+		if operator || os.Getenv("HRN_TENANT_TOKEN") != "fake tenant" {
+			fmt.Fprintln(os.Stderr, "unexpected hrn credentials")
 			os.Exit(2)
 		}
 	case "rejected":

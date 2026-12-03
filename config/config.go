@@ -318,9 +318,7 @@ func (s Settings) KnowledgeReview() learn.KnowledgeReview {
 	if s.Learning.KnowledgeBackend != nil {
 		backend = *s.Learning.KnowledgeBackend
 	}
-	opts := s.hrnOptions()
-	opts.WithoutEnv = append(opts.WithoutEnv, "HRN_OPERATOR_TOKEN")
-	k := learn.KnowledgeReview{Options: opts, Backend: backend, Timeout: s.HRN.Timeout}
+	k := learn.KnowledgeReview{Options: s.hrnOptions(), Backend: backend, Timeout: s.HRN.Timeout}
 	if s.Knowledge != nil {
 		k.Scope = *s.Knowledge
 	}

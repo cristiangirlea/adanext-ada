@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Security
+
+- hrn: delegated tasks no longer inherit `HRN_OPERATOR_TOKEN`; no hrn process Ada starts gets operator rights (#18)
+
 ## [0.1.0] - 2026-11-26
 
 ### Changed

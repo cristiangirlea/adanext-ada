@@ -257,14 +257,14 @@ func hrnCommand(opts Options, args ...string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(path, args...)
 	setProcessAttributes(cmd)
-	if len(opts.WithoutEnv) > 0 {
-		cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
-			name, _, _ := strings.Cut(entry, "=")
-			return name != "" && slices.ContainsFunc(opts.WithoutEnv, func(excluded string) bool {
-				return name == excluded || runtime.GOOS == "windows" && strings.EqualFold(name, excluded)
-			})
+	// Operator rights never reach a process Ada starts; hrn runs tasks with the tenant credential.
+	without := append(slices.Clone(opts.WithoutEnv), "HRN_OPERATOR_TOKEN")
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return name != "" && slices.ContainsFunc(without, func(excluded string) bool {
+			return name == excluded || runtime.GOOS == "windows" && strings.EqualFold(name, excluded)
 		})
-	}
+	})
 	if opts.HRNHome != "" {
 		cmd.Env = append(cmd.Environ(), "HRN_HOME="+opts.HRNHome)
 	}
