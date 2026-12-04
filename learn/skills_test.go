@@ -27,11 +27,11 @@ const skillReply = `{"skill":{"name":"run-checks","description":"Test the build"
 const skillSpec = `{"backend":"claude","skills":true,"matrix":[{}],"repeats":2,"tasks":[{"id":"build","prompt":"Build","gate":["go build ./..."]}]}`
 
 func init() {
-	mode := os.Getenv("ADA_SKILL_HELPER")
+	mode := os.Getenv("HRN_TEST_SKILL_HELPER")
 	if mode == "" || len(os.Args) < 2 {
 		return
 	}
-	if os.Getenv("HRN_OPERATOR_TOKEN") != "" || os.Getenv("ADA_SKILL_PROVIDER") != "" {
+	if os.Getenv("HRN_OPERATOR_TOKEN") != "" || os.Getenv("HRN_TEST_SKILL_PROVIDER") != "" {
 		os.Exit(4)
 	}
 	switch os.Args[1] {
@@ -55,8 +55,8 @@ func init() {
 		if mode == "failed-run" {
 			status = "failed"
 		}
-		repo := os.Getenv("ADA_SKILL_REPO")
-		if later := os.Getenv("ADA_SKILL_LATER_REPO"); later != "" && os.Args[3] != skillRun {
+		repo := os.Getenv("HRN_TEST_SKILL_REPO")
+		if later := os.Getenv("HRN_TEST_SKILL_LATER_REPO"); later != "" && os.Args[3] != skillRun {
 			repo = later
 		}
 		json.NewEncoder(os.Stdout).Encode(map[string]any{"record": map[string]any{"task": map[string]string{"prompt": strings.Repeat("p", 5000), "dir": repo}, "result": map[string]string{"status": status, "final": strings.Repeat("f", 9000)}, "extra": true}})
@@ -81,7 +81,7 @@ func init() {
 		}
 		if mode == "relative-hrn" {
 			path, err := os.Executable()
-			if err != nil || !samePath(path, os.Getenv("ADA_SKILL_REAL_HRN")) {
+			if err != nil || !samePath(path, os.Getenv("HRN_TEST_SKILL_REAL_HRN")) {
 				os.Exit(7)
 			}
 			mode = "better"
@@ -98,7 +98,7 @@ func init() {
 			fmt.Print(strings.Repeat(" ", 1<<20+1))
 		default:
 			if mode == "wait" {
-				stamp := os.Getenv("ADA_SKILL_STAMP")
+				stamp := os.Getenv("HRN_TEST_SKILL_STAMP")
 				if os.WriteFile(stamp, []byte("ready"), 0600) != nil {
 					os.Exit(6)
 				}
@@ -145,13 +145,13 @@ func newSkillFixture(t *testing.T) *skillFixture {
 	repo := t.TempDir()
 	testGit(t, repo, "init", "-q", "-b", "main")
 	testGit(t, repo, "-c", "user.name=Test", "-c", "user.email=t@localhost", "commit", "--allow-empty", "-qm", "base")
-	t.Setenv("ADA_SKILL_HELPER", "better")
-	t.Setenv("ADA_SKILL_REPO", repo)
-	t.Setenv("ADA_SKILL_PROVIDER", "filtered")
+	t.Setenv("HRN_TEST_SKILL_HELPER", "better")
+	t.Setenv("HRN_TEST_SKILL_REPO", repo)
+	t.Setenv("HRN_TEST_SKILL_PROVIDER", "filtered")
 	t.Setenv("HRN_OPERATOR_TOKEN", "filtered")
 	f := setup(t)
 	f.Store.Roots = []string{repo}
-	opts := hrnexec.Options{HRNPath: os.Args[0], WithoutEnv: []string{"ADA_SKILL_PROVIDER"}}
+	opts := hrnexec.Options{HRNPath: os.Args[0], WithoutEnv: []string{"HRN_TEST_SKILL_PROVIDER"}}
 	s := &skillFixture{fixture: f, repo: repo, model: &fake{reply: skillReply}, review: SkillReview{Options: opts, Timeout: time.Minute}, opts: MeasureOptions{Options: opts, Spec: filepath.Join(f.dir, "spec.json"), Timeout: time.Minute, Diagnostics: io.Discard}}
 	if err := os.WriteFile(s.opts.Spec, []byte(skillSpec), 0600); err != nil {
 		t.Fatal(err)
@@ -206,13 +206,13 @@ func TestSkillReviewSkips(t *testing.T) {
 			case "null":
 				f.model.reply = `{"skill": null}`
 			case "status":
-				t.Setenv("ADA_SKILL_HELPER", "failed-run")
+				t.Setenv("HRN_TEST_SKILL_HELPER", "failed-run")
 			case "outside":
-				t.Setenv("ADA_SKILL_REPO", t.TempDir())
+				t.Setenv("HRN_TEST_SKILL_REPO", t.TempDir())
 			case "nonrepo":
 				dir := t.TempDir()
 				f.Store.Roots = []string{dir}
-				t.Setenv("ADA_SKILL_REPO", dir)
+				t.Setenv("HRN_TEST_SKILL_REPO", dir)
 			case "unborn":
 				testGit(t, f.repo, "switch", "--orphan", "new")
 			case "claude-file", "skills-file", "parent-changed":
@@ -239,7 +239,7 @@ func TestSkillReviewSkips(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.Store.Roots = []string{dir}
-				t.Setenv("ADA_SKILL_REPO", dir)
+				t.Setenv("HRN_TEST_SKILL_REPO", dir)
 			default:
 				dir := filepath.Join(f.repo, ".claude", "skills", "run-checks")
 				if err := os.MkdirAll(dir, 0700); err != nil {
@@ -313,7 +313,7 @@ func TestSkillShowRefusals(t *testing.T) {
 	var diagnostic string
 	f.review.Diagnose = func(s string) { diagnostic = s }
 	for _, mode := range []string{"oversize-show", "error-show", "malformed-show"} {
-		t.Setenv("ADA_SKILL_HELPER", mode)
+		t.Setenv("HRN_TEST_SKILL_HELPER", mode)
 		_, err := f.ProposeSkills(t.Context(), f.model, "owner", f.review)
 		if err != nil || diagnostic == "" || strings.Contains(diagnostic, "test-tenant") || len(diagnostic) > 700 {
 			t.Fatal(err)
@@ -394,7 +394,7 @@ func TestSkillMeasureAndDecide(t *testing.T) {
 			}
 			var progress bytes.Buffer
 			f.opts.Diagnostics = &progress
-			t.Setenv("ADA_SKILL_HELPER", mode)
+			t.Setenv("HRN_TEST_SKILL_HELPER", mode)
 			p2, err := f.MeasureSkill(t.Context(), "owner", p.ID, f.opts)
 			if strings.Count(testGit(t, f.repo, "worktree", "list", "--porcelain"), "worktree ") != 1 {
 				t.Fatal("worktree survived")
@@ -460,7 +460,7 @@ func TestMeasureRelativeRepositorySpec(t *testing.T) {
 	testGit(t, f.repo, "add", "--", "eval.json")
 	testGit(t, f.repo, "-c", "user.name=Test", "-c", "user.email=t@localhost", "commit", "-qm", "add eval")
 	f.opts.Spec = "eval.json"
-	t.Setenv("ADA_SKILL_HELPER", "better")
+	t.Setenv("HRN_TEST_SKILL_HELPER", "better")
 	p := f.propose(t)
 	measured, err := f.MeasureSkill(t.Context(), "owner", p.ID, f.opts)
 	if err != nil || measured.Measure == nil || measured.Measure.Verdict != "better" {
@@ -590,7 +590,7 @@ func TestMeasuredSkillOwnership(t *testing.T) {
 					t.Fatal(note, err)
 				}
 			case "repeat":
-				t.Setenv("ADA_SKILL_HELPER", "same")
+				t.Setenv("HRN_TEST_SKILL_HELPER", "same")
 				again, err := f.MeasureSkill(t.Context(), "owner", p.ID, f.opts)
 				if err != nil || again.Measure.Verdict != "same" || testGit(t, f.repo, "branch", "--list", m.Branch) != "" {
 					t.Fatal(again, err)
@@ -778,9 +778,9 @@ func TestConcurrentSkillMeasure(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			f := newSkillFixture(t)
 			p := f.propose(t)
-			t.Setenv("ADA_SKILL_HELPER", "wait")
+			t.Setenv("HRN_TEST_SKILL_HELPER", "wait")
 			stamp := filepath.Join(f.dir, "ready")
-			t.Setenv("ADA_SKILL_STAMP", stamp)
+			t.Setenv("HRN_TEST_SKILL_STAMP", stamp)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
@@ -873,7 +873,7 @@ func TestConcurrentSkillMeasure(t *testing.T) {
 
 func TestSkillReviewContinuesAfterShowFailure(t *testing.T) {
 	f := newSkillFixture(t)
-	t.Setenv("ADA_SKILL_HELPER", "first-show-fails")
+	t.Setenv("HRN_TEST_SKILL_HELPER", "first-show-fails")
 	checkSkillReviewContinues(t, f)
 }
 
@@ -881,7 +881,7 @@ func TestSkillReviewContinuesAfterRepositoryReadFailure(t *testing.T) {
 	f := newSkillFixture(t)
 	laterRepo := filepath.Join(t.TempDir(), "later")
 	testGit(t, f.repo, "clone", "-q", "--local", f.repo, laterRepo)
-	t.Setenv("ADA_SKILL_LATER_REPO", laterRepo)
+	t.Setenv("HRN_TEST_SKILL_LATER_REPO", laterRepo)
 	f.Store.Roots = append(f.Store.Roots, laterRepo)
 	parent := filepath.Join(f.repo, ".claude")
 	skills := filepath.Join(parent, "skills")
@@ -1072,12 +1072,12 @@ func TestMeasureUsesAdaRelativeExecutable(t *testing.T) {
 	}
 	testGit(t, f.repo, "add", "bin")
 	testGit(t, f.repo, "-c", "user.name=Test", "-c", "user.email=t@localhost", "commit", "-qm", "decoy")
-	t.Setenv("ADA_SKILL_HELPER", "relative-hrn")
+	t.Setenv("HRN_TEST_SKILL_HELPER", "relative-hrn")
 	absolute, err := filepath.Abs(rel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_SKILL_REAL_HRN", absolute)
+	t.Setenv("HRN_TEST_SKILL_REAL_HRN", absolute)
 	f.opts.Options.HRNPath = rel
 	if _, err := f.MeasureSkill(t.Context(), "owner", p.ID, f.opts); err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/tool"
 )
 
@@ -23,11 +24,12 @@ func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 func gitWithEnv(ctx context.Context, dir string, extra []string, args ...string) ([]byte, error) {
 	// Disable repository hooks for worktree checkout as well as commit.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "-C", dir, "-c", "core.hooksPath=" + os.DevNull}, args...)...)
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(e string) bool {
-		key, _, _ := strings.Cut(e, "=")
-		return slices.Contains([]string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_REFLOG_ACTION"}, strings.ToUpper(key))
-	})
-	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	// The allowlist leaves out every GIT_ variable and every key or token.
+	env, err := childenv.Build(childenv.System, []string{"LC_ALL"})
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = append(env, "LC_ALL=C")
 	cmd.Env = append(cmd.Env, extra...)
 	cmd.WaitDelay = time.Second
 	data, err := cmd.Output()

@@ -8,11 +8,10 @@ import (
 	"io"
 	"maps"
 	"os/exec"
-	"runtime"
-	"slices"
 	"strings"
 	"sync"
 
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/provider"
 )
 
@@ -110,19 +109,13 @@ func (r *Registry) AddMCP(ctx context.Context, cfg MCPConfig) error {
 	return nil
 }
 
-var mcpInheritedEnv = []string{
-	"PATH", "PATHEXT", "SystemRoot", "SystemDrive", "windir", "ComSpec",
-	"TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LANG", "LC_ALL",
-}
-
 func startMCP(cfg MCPConfig) (*mcpProcess, error) {
 	cmd := exec.Command(cfg.Command, cfg.Args...)
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		return !slices.ContainsFunc(mcpInheritedEnv, func(allowed string) bool {
-			return name == allowed || runtime.GOOS == "windows" && strings.EqualFold(name, allowed)
-		})
-	})
+	env, err := childenv.Build(childenv.System, nil)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = env
 	for key, value := range cfg.Env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}

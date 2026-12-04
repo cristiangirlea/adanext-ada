@@ -31,7 +31,7 @@ func (p codingProvider) Complete(_ context.Context, req provider.Request) (provi
 }
 
 func TestCodingDelegation(t *testing.T) {
-	t.Setenv("ADA_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
 	root := t.TempDir()
 	r := new(tool.Registry)
 	if err := r.Add(tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}); err != nil {
@@ -44,7 +44,7 @@ func TestCodingDelegation(t *testing.T) {
 			case "mode", "backend":
 				input[override] = "override"
 			case "failed":
-				t.Setenv("ADA_TEST_DELEGATE", "failed")
+				t.Setenv("HRN_TEST_DELEGATE", "failed")
 			}
 			raw, _ := json.Marshal(input)
 			l := loop.Loop{Provider: codingProvider{raw}, Tools: r}
@@ -76,14 +76,14 @@ func TestCodingDelegation(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv("ADA_TEST_DELEGATE") != "" {
+	if os.Getenv("HRN_TEST_DELEGATE") != "" {
 		runDelegateHelper()
 	}
 	os.Exit(m.Run())
 }
 
 func runDelegateHelper() {
-	if marker := os.Getenv("ADA_TEST_DELEGATE_STARTED"); marker != "" {
+	if marker := os.Getenv("HRN_TEST_DELEGATE_STARTED"); marker != "" {
 		if err := os.WriteFile(marker, nil, 0600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -99,7 +99,7 @@ func runDelegateHelper() {
 		Task      map[string]string
 	}
 	mode := "readonly"
-	if os.Getenv("ADA_TEST_DELEGATE") == "auto" {
+	if os.Getenv("HRN_TEST_DELEGATE") == "auto" {
 		mode = "auto"
 	}
 	if json.Unmarshal(scanner.Bytes(), &start) != nil || start.Task["mode"] != mode ||
@@ -110,7 +110,7 @@ func runDelegateHelper() {
 	}
 	fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":"succeeded-run"}`+"\n", start.AttemptID)
 	status := "ok"
-	if os.Getenv("ADA_TEST_DELEGATE") == "failed" {
+	if os.Getenv("HRN_TEST_DELEGATE") == "failed" {
 		status = "failed"
 	}
 	fmt.Printf(`{"v":1,"seq":3,"type":"result","attempt_id":%q,"run_id":"succeeded-run","result":{"status":%q,"backend":"configured","final":"readonly code analysis"}}`+"\n", start.AttemptID, status)

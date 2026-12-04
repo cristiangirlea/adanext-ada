@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -52,8 +53,20 @@ func (s *Service) Serve(ctx context.Context, data string, settings []Settings) e
 			continue
 		}
 		defer h.ledger.close()
-		h.ctx, h.fail = context.WithCancelCause(ctx)
 		hosts = append(hosts, h)
+	}
+	opened := slices.Clone(hosts)
+	hosts = slices.DeleteFunc(hosts, func(h *Host) bool {
+		for _, other := range opened {
+			if other != h && sameSecret(h.manifest.SecretEnv, other.manifest.SecretEnv) {
+				report(h.Name, fmt.Errorf("secret_env in channel.json is also channel %s's; neither starts", other.Name))
+				return true
+			}
+		}
+		return false
+	})
+	for _, h := range hosts {
+		h.ctx, h.fail = context.WithCancelCause(ctx)
 		s.hosts[h.Name] = h
 	}
 	if len(hosts) == 0 && len(failures) == 0 && s.Scheduler == nil {
@@ -154,6 +167,11 @@ func queueRecovered(hosts []*Host) {
 			}
 		}
 	}
+}
+
+// sameSecret reports whether two plugins would be handed the same variable.
+func sameSecret(a, b string) bool {
+	return a != "" && (a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b))
 }
 
 func (s *Service) openHost(data string, ch Settings) (*Host, error) {

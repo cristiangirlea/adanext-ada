@@ -312,7 +312,7 @@ func (s Settings) ProviderKeyEnv() []string {
 }
 
 func (s Settings) hrnOptions() hrnexec.Options {
-	return hrnexec.Options{HRNPath: s.HRN.Path, HRNHome: s.HRN.Home, WithoutEnv: s.ProviderKeyEnv()}
+	return hrnexec.Options{HRNPath: s.HRN.Path, HRNHome: s.HRN.Home, WithoutEnv: s.ProviderKeyEnv(), MeteredKeys: s.AllowMetered}
 }
 
 func (s Settings) SkillReview() learn.SkillReview {
