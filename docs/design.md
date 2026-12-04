@@ -64,6 +64,23 @@ Provider redirects are refused so the request stays on the configured endpoint.
   set). On Windows, delegation
   refuses to launch if a provider names `SYSTEMROOT` as its key variable.
   Protocol errors include the available stderr tail.
+  While a delegated run works, Ada shows its progress: `hrn run <id> started`
+  as soon as hrn accepts the task, one `hrn <tool>: <input>` line per tool
+  call or command, `hrn error: <text>` for errors hrn reports, and
+  `hrn run <id> ended: <status>` at the end (`ended: canceled` when the turn
+  was stopped, `ended with an error` when hrn failed).
+  `ada chat` prints these lines on stderr as they arrive; a chat channel gets
+  them coalesced (see [channels](channels.md#delegated-runs)). Model text,
+  reasoning and tool output are never shown. Each line is hrn's text treated
+  as data: only its first line, control characters escaped, at most 150
+  bytes, with values that look like credentials replaced by `[redacted]`
+  (the values of Ada's environment variables whose names contain `TOKEN`,
+  `SECRET`, `KEY`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `AUTH` or `PRIVATE`,
+  `HRN_SERVER_URL` and configured key variables; the value after
+  `Authorization` (after its scheme word, such as `Basic`), `Bearer`,
+  `token`, `password` and similar names; `-u user:password`; a password in
+  a URL; JSON web tokens and common access-token shapes). `hrn watch` and
+  `hrn show <id>` still give the full record.
 - Configured MCP stdio servers must declare a `read` or `write` effect. Their tools are
   exposed as `<server>__<tool>` after initialization and discovery, with
   names limited to 64 ASCII letters, digits, underscores and hyphens.

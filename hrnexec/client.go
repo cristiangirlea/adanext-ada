@@ -47,6 +47,9 @@ type Task struct {
 	Purpose string `json:"purpose,omitempty"`
 }
 
+// EventAccepted is Ada's own first event, carrying the run ID once hrn accepts the task.
+const EventAccepted = "accepted"
+
 type Event struct {
 	Kind string `json:"kind"`
 	Tool string `json:"tool"`
@@ -349,6 +352,9 @@ func readRun(r *protocolReader, onEvent func(Event), attemptID string, start fun
 				return Result{}, fmt.Errorf("invalid hrn accepted message")
 			}
 			runID = line.RunID
+			if onEvent != nil {
+				onEvent(Event{Kind: EventAccepted, Text: runID})
+			}
 		case "event", "result":
 			if runID == "" || line.RunID != runID || line.AttemptID != attemptID {
 				return Result{}, fmt.Errorf("unexpected hrn %s identifiers", line.Type)

@@ -17,6 +17,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
 	"github.com/cristiangirlea/adanext-ada/schedule"
+	"github.com/cristiangirlea/adanext-ada/tool"
 	p "github.com/cristiangirlea/harness/contracts/pluginproto"
 )
 
@@ -222,6 +223,7 @@ func (h *Host) turn(ctx context.Context, user string, in *p.Inbound, replay bool
 	ctx = approval.WithSession(memory.WithUser(ctx, user), session.ID)
 	ctx = schedule.WithOrigin(ctx, schedule.Target{Channel: h.Name, Chat: in.Chat.ID})
 	ctx = approval.WithApprover(ctx, &ChannelApprover{host: h, in: in, user: user})
+	ctx = tool.WithProgress(ctx, h.progress(in).report)
 	answer, next, err := s.Loop.Turn(ctx, history, in.Text)
 	if ctx.Err() != nil {
 		return ctx.Err()

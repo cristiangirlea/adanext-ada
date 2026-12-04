@@ -133,7 +133,9 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 	if t.Mode == "auto" && ctx.Value(approvedSummaryKey{}) != delegateSummary(task) {
 		return "", fmt.Errorf("hrn auto mode requires approval for this exact task")
 	}
-	result, err := hrnexec.Run(ctx, t.Options, task, nil)
+	progress := newRunProgress(ctx, t.Options)
+	result, err := hrnexec.Run(ctx, t.Options, task, progress.event())
+	progress.end(result.Status, err)
 	if err != nil {
 		return "", fmt.Errorf("delegate to hrn: %w", err)
 	}

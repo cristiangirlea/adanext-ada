@@ -108,12 +108,33 @@ func runDelegateHelper() {
 		fmt.Fprintln(os.Stderr, "unexpected delegation task")
 		os.Exit(2)
 	}
+	switch os.Getenv("ADA_TEST_DELEGATE") {
+	case "rejected":
+		fmt.Println(`{"v":1,"seq":2,"type":"rejected","error":{"code":"denied","message":"no"}}`)
+		os.Exit(0)
+	case "noresult":
+		fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":"succeeded-run"}`+"\n", start.AttemptID)
+		os.Exit(0)
+	case "hang":
+		fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":"succeeded-run"}`+"\n", start.AttemptID)
+		fmt.Printf(`{"v":1,"seq":3,"type":"event","attempt_id":%q,"run_id":"succeeded-run","event":{"kind":"tool_call","tool":"shell","text":"sleep"}}`+"\n", start.AttemptID)
+		scanner.Scan() // the cancel message
+		os.Exit(0)
+	}
 	fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":"succeeded-run"}`+"\n", start.AttemptID)
+	seq := 3
+	if os.Getenv("ADA_TEST_DELEGATE_EVENTS") != "" {
+		for _, e := range delegateEvents() {
+			line, _ := json.Marshal(map[string]any{"v": 1, "seq": seq, "type": "event", "attempt_id": start.AttemptID, "run_id": "succeeded-run", "event": e})
+			fmt.Println(string(line))
+			seq++
+		}
+	}
 	status := "ok"
 	if os.Getenv("ADA_TEST_DELEGATE") == "failed" {
 		status = "failed"
 	}
-	fmt.Printf(`{"v":1,"seq":3,"type":"result","attempt_id":%q,"run_id":"succeeded-run","result":{"status":%q,"backend":"configured","final":"readonly code analysis"}}`+"\n", start.AttemptID, status)
+	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":"succeeded-run","result":{"status":%q,"backend":"configured","final":"readonly code analysis"}}`+"\n", seq, start.AttemptID, status)
 	os.Exit(0)
 }
 
