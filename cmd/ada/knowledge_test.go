@@ -41,7 +41,12 @@ func init() {
 			os.Exit(2)
 		}
 		fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":%q}`+"\n", start.Attempt, firstRun)
-		fmt.Printf(`{"v":1,"seq":3,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s"}}`+"\n", start.Attempt, firstRun, os.Getenv("ADA_RUN_STATUS"), secondRun)
+		seq := 3
+		if os.Getenv("ADA_RUN_EVENTS") != "" {
+			fmt.Printf(`{"v":1,"seq":3,"type":"event","attempt_id":%q,"run_id":%q,"event":{"kind":"tool_call","tool":"shell","text":"go test ./..."}}`+"\n", start.Attempt, firstRun)
+			seq++
+		}
+		fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s"}}`+"\n", seq, start.Attempt, firstRun, os.Getenv("ADA_RUN_STATUS"), secondRun)
 		os.Exit(0)
 	}
 	if os.Args[1] != "knowledge" {

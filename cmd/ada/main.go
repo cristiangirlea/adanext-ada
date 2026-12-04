@@ -311,6 +311,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 
 	surface := newCLISurface(in, diagnostics)
 	ctx = approval.WithApprover(approval.WithSession(ctx, session.ID), surface)
+	ctx = tool.WithProgress(ctx, func(line tool.Progress) { _ = surface.printDiagnostic(line.Text) })
 	for {
 		line, err := surface.read(ctx, nil)
 		if errors.Is(err, io.EOF) {

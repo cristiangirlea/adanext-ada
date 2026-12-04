@@ -74,6 +74,16 @@ restart until the offer expires or the proposal is decided. If the profile
 refuses a keep, Ada replies in that chat with a short reason and leaves the
 proposal pending.
 
+## Delegated runs
+
+When a turn delegates coding work to hrn, the chat sees the run while it
+works, as replies to the message that asked for it. The plugin protocol cannot
+edit a sent message, so Ada coalesces the [progress lines](design.md#tools-and-delegation):
+one message with the run ID as soon as hrn accepts the task, at most two
+updates at least a minute apart with the steps since the last message, and
+one message when the run ends. A message shows at most five lines and says
+how many earlier steps it left out. The answer follows as usual.
+
 ## Delivery and recovery
 
 Under `data_dir/channels/<name>/`, Ada syncs each inbound to `inbox.jsonl`
