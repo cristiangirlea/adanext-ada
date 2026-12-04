@@ -13,6 +13,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/learn"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -39,6 +40,7 @@ type Settings struct {
 	WorkspaceRoots  []string           `json:"workspace_roots"`
 	HRN             HRNSettings        `json:"-"`
 	MCPServers      []tool.MCPConfig   `json:"mcp_servers"`
+	Exec            execgate.Gate      `json:"exec"`
 }
 
 type LearningSettings struct {
@@ -210,6 +212,10 @@ func (s Settings) validate() error {
 	}
 	if s.HRN.Mode != "" && s.HRN.Mode != "readonly" && s.HRN.Mode != "auto" {
 		return fmt.Errorf("hrn.mode must be readonly or auto")
+	}
+	// The gate starts in the script's working directory, so a relative policy would name another file.
+	if s.Exec.Policy != "" && !filepath.IsAbs(s.Exec.Policy) {
+		return fmt.Errorf("exec.policy must be an absolute path")
 	}
 	if s.ApprovalTimeout < 0 {
 		return fmt.Errorf("approvals.timeout cannot be negative")

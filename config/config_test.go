@@ -34,10 +34,24 @@ func TestLoadRefusesInvalidSettings(t *testing.T) {
 		{`{` + basic + `,"budget":{"timeout":"tomorrow"}}`, "budget.timeout"},
 		{`{` + basic + `,"budget":{"unexpected":1}}`, "unknown field"},
 		{`{` + basic + `} {}`, "settings"},
+		{`{` + basic + `,"exec":{"policy":"policy.json"}}`, "exec.policy must be an absolute path"},
+		{`{` + basic + `,"exec":{"shell":"bash"}}`, "unknown field"},
 	} {
 		if _, err := Load(settingsFile(t, tc.settings)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("Load(%q) = %v, want %q", tc.settings, err, tc.want)
 		}
+	}
+}
+
+func TestLoadExecSettings(t *testing.T) {
+	policy, err := filepath.Abs("policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(policy)
+	s, err := Load(settingsFile(t, `{`+basic+`,"exec":{"path":"gate","policy":`+string(raw)+`}}`))
+	if err != nil || s.Exec.Path != "gate" || s.Exec.Policy != policy {
+		t.Fatalf("Load = %+v, %v", s.Exec, err)
 	}
 }
 

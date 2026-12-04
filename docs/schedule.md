@@ -24,12 +24,20 @@ step the user needs to do. To schedule a prompt from chat, approve the request
 showing its schedule, next three times, prompt and destination. A channel
 conversation can target its own chat or keep the result local.
 
-A script job executes the given program and arguments directly, with its
-working directory at `<data_dir>/schedule/work`. Quote arguments for your
-terminal. Ada supplies common system environment variables and excludes
-configured provider key variables. On timeout Ada kills the process tree.
-Only the local CLI can create scripts. A script runs with the OS permissions
-of the account running Ada.
+A script job runs the given program and arguments through
+[adanext-exec](https://github.com/cristiangirlea/adanext-exec), with its
+working directory at `<data_dir>/schedule/work`: the gate's policy decides
+whether it runs, the gate stops its whole process tree at the job's timeout,
+and the gate writes one audit line for it. Without the gate a script does not
+run; see [Security](security.md#commands). Quote arguments for your terminal.
+Ada supplies common system environment variables and excludes configured
+provider key variables. Only the local CLI can create scripts. A script runs
+with the OS permissions of the account running Ada.
+
+A run's status is `exit N` with the script's own exit code, `refused` when
+the policy refused it (the output names the rule), `timeout`, `canceled`, or
+`error` when the gate is missing, does not speak its protocol, or could not
+run or audit the script.
 
 ## Commands
 

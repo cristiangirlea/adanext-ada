@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/internal/proctree"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -28,6 +30,7 @@ type Runner struct {
 	Owner      string
 	History    int
 	WithoutEnv []string
+	Gate       *execgate.Gate
 	Deliver    func(context.Context, Target, string) error
 	Status     func(string)
 	Now        func() time.Time
@@ -204,12 +207,15 @@ func (t *outputTail) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// gateGrace is how long Ada waits past a script's timeout before it kills the gate's tree itself,
+// so the gate stops the script and writes its audit line first.
+var gateGrace = 10 * time.Second
+
 func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, j.Budget.Timeout)
-	defer cancel()
-	cmd := exec.Command(j.Argv[0], j.Argv[1:]...)
-	cmd.WaitDelay = time.Second
-	cmd.Env = []string{}
+	if r.Gate == nil {
+		return "", "", fmt.Errorf("script jobs run only through adanext-exec, and none is set up")
+	}
+	env := []string{}
 	for _, name := range tool.InheritedEnvNames() {
 		excluded := slices.ContainsFunc(r.WithoutEnv, func(key string) bool { return strings.EqualFold(key, name) })
 		if excluded {
@@ -219,10 +225,18 @@ func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
 			continue
 		}
 		if v, ok := os.LookupEnv(name); ok {
-			cmd.Env = append(cmd.Env, name+"="+v)
+			env = append(env, name+"="+v)
 		}
 	}
-	err := r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
+	if err := r.Gate.Check(ctx, env); err != nil {
+		return "", "", err
+	}
+	cmd, err := r.Gate.Command(j.Argv, env, execgate.Options{Session: "schedule:" + j.ID, Timeout: j.Budget.Timeout})
+	if err != nil {
+		return "", "", err
+	}
+	cmd.WaitDelay = time.Second
+	err = r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
 		if err := root.MkdirAll("work", 0700); err != nil {
 			return err
 		}
@@ -233,14 +247,19 @@ func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("prepare script directory: %w", err)
 	}
-	var out outputTail
-	cmd.Stdout, cmd.Stderr = &out, &out
+	ctx, cancel := context.WithTimeout(ctx, j.Budget.Timeout+gateGrace)
+	defer cancel()
+	var mu sync.Mutex
+	var out, stderr outputTail
+	cmd.Stdout = lockedWriter{&mu, &out}
+	cmd.Stderr = lockedWriter{&mu, io.MultiWriter(&out, &stderr)}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
+	started := time.Now()
 	kill, release, err := proctree.Start(cmd)
 	if err != nil {
-		return "", "", fmt.Errorf("start script: %w", err)
+		return "", "", fmt.Errorf("start adanext-exec: %w", err)
 	}
 	defer release()
 	done := make(chan error, 1)
@@ -252,6 +271,8 @@ func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
 		kill()
 		<-done
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return tail(string(out)), "timeout", nil
 	}
@@ -260,7 +281,27 @@ func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
 	}
 	var exited *exec.ExitError
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) && !errors.As(err, &exited) {
-		return "", "", fmt.Errorf("wait for script: %w", err)
+		return "", "", fmt.Errorf("wait for adanext-exec: %w", err)
 	}
-	return tail(string(out)), fmt.Sprintf("exit %d", cmd.ProcessState.ExitCode()), nil
+	code := cmd.ProcessState.ExitCode()
+	switch outcome, message := execgate.Judge(code, string(stderr), time.Since(started) >= j.Budget.Timeout); outcome {
+	case execgate.Refused, execgate.TimedOut:
+		return tail(string(out)), string(outcome), nil
+	case execgate.NotRun:
+		return "", "", fmt.Errorf("adanext-exec did not run the script: %s", message)
+	case execgate.After:
+		return "", "", fmt.Errorf("the script ran, but adanext-exec failed after it: %s", message)
+	}
+	return tail(string(out)), fmt.Sprintf("exit %d", code), nil
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

@@ -22,7 +22,7 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | `schedule/` | Scheduled jobs. |
 | `learn/` | Learning proposals and decisions: profile facts, project knowledge, coding skills. |
 | `hrnexec/` | Runs hrn: delegated tasks, knowledge and skill evaluations. |
-| `internal/` | Process trees for plugins, terminal output, strict JSON objects. |
+| `internal/` | The adanext-exec gate, process trees for plugins, terminal output, strict JSON objects. |
 | `docs/` | One page per area; README links them. |
 | `.claude/hooks/` | gofmt, push and hidden-character checks; their tests run in CI. |
 | `.github/workflows/ci.yml` | CI on GitHub's hosted Ubuntu, Windows and macOS runners (public repository). |

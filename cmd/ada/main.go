@@ -173,7 +173,7 @@ func newServeService(settings config.Settings, conversation *config.App, diagnos
 		},
 	}
 	service.Decision = service.LearningStore().DecideOffer
-	service.Scheduler = &schedule.Runner{Store: schedule.Store{Memory: conversation.Store}, Loop: conversation.Loop, Owner: settings.Owner, History: settings.HistoryMessages, WithoutEnv: service.WithoutEnv, Deliver: service.Deliver, Status: service.Status}
+	service.Scheduler = &schedule.Runner{Store: schedule.Store{Memory: conversation.Store}, Loop: conversation.Loop, Owner: settings.Owner, History: settings.HistoryMessages, WithoutEnv: service.WithoutEnv, Gate: &settings.Exec, Deliver: service.Deliver, Status: service.Status}
 	if settings.Learning.Skills {
 		review := settings.SkillReview()
 		service.Skills = &review
