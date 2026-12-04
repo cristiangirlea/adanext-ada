@@ -119,6 +119,10 @@ func TestScriptBackstopWhenTheGateHangs(t *testing.T) {
 func TestScriptThroughTheRealGate(t *testing.T) {
 	path := os.Getenv("ADA_TEST_ADANEXT_EXEC")
 	if path == "" {
+		// CI installs the gate on Linux and macOS, so a skip there would hide a failure.
+		if os.Getenv("CI") != "" && runtime.GOOS != "windows" {
+			t.Fatal("ADA_TEST_ADANEXT_EXEC is not set in CI")
+		}
 		t.Skip("ADA_TEST_ADANEXT_EXEC is not set")
 	}
 	state := t.TempDir()
