@@ -16,7 +16,7 @@ you already use, each task on its own branch with checks and a full record.
 
 ## Status
 
-Early: the first release, v0.1.0, is source only, installed with `go install`. The plan is the
+Early: the latest release, v0.1.1, is source only, installed with `go install`. The plan is the
 epic, [issue #1](https://github.com/cristiangirlea/adanext-ada/issues/1).
 
 | Works today | Still to come |

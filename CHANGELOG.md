@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-04
+
 ### Security
 
 - hrn: delegated tasks no longer inherit `HRN_OPERATOR_TOKEN`; no hrn process Ada starts gets operator rights (#18)
@@ -21,5 +23,6 @@ All notable changes to this project are documented in this file. The format foll
 - schedule: scheduled jobs that deliver their result to a channel (#15)
 - learning: proposals from finished conversations and runs, kept only through a gate (#21)
 
-[Unreleased]: https://github.com/cristiangirlea/adanext-ada/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/cristiangirlea/adanext-ada/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/cristiangirlea/adanext-ada/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/cristiangirlea/adanext-ada/releases/tag/v0.1.0
