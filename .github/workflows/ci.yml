@@ -33,9 +33,17 @@ jobs:
       - name: install the pinned adanext-exec for the gate test
         # Not on Windows: its hosted runner is elevated, and the gate refuses to run elevated.
         if: matrix.os != 'windows-latest'
+        # Static, so the same binary also runs inside the container test's Alpine image.
         run: |
-          GOBIN="$RUNNER_TEMP/gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@v0.1.0
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@v0.1.0
           echo "ADA_TEST_ADANEXT_EXEC=$RUNNER_TEMP/gate/adanext-exec" >> "$GITHUB_ENV"
+      - name: set up the container isolation test
+        # The hosted Ubuntu runner has a rootful Docker; Windows and macOS runners have no Linux containers.
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          docker pull -q alpine:3.22
+          echo "ADA_TEST_CONTAINER_IMAGE=alpine:3.22" >> "$GITHUB_ENV"
+          echo "ADA_TEST_CONTAINER_GATE=$RUNNER_TEMP/gate/adanext-exec" >> "$GITHUB_ENV"
       - run: go vet ./...
       - run: go build ./...
       - run: go test -count=1 ./...

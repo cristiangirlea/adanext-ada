@@ -20,6 +20,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/config"
 	"github.com/cristiangirlea/adanext-ada/internal/terminal"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/schedule"
 	"github.com/cristiangirlea/adanext-ada/tool"
@@ -173,7 +174,7 @@ func newServeService(settings config.Settings, conversation *config.App, diagnos
 		},
 	}
 	service.Decision = service.LearningStore().DecideOffer
-	service.Scheduler = &schedule.Runner{Store: schedule.Store{Memory: conversation.Store}, Loop: conversation.Loop, Owner: settings.Owner, History: settings.HistoryMessages, WithoutEnv: service.WithoutEnv, Gate: &settings.Exec, Deliver: service.Deliver, Status: service.Status}
+	service.Scheduler = &schedule.Runner{Store: schedule.Store{Memory: conversation.Store}, Loop: conversation.Loop, Owner: settings.Owner, History: settings.HistoryMessages, WithoutEnv: service.WithoutEnv, Gate: &settings.Exec, Isolation: &settings.Isolation, Deliver: service.Deliver, Status: service.Status}
 	if settings.Learning.Skills {
 		review := settings.SkillReview()
 		service.Skills = &review
@@ -282,7 +283,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	if !ok {
 		return fmt.Errorf("cannot resolve CLI owner")
 	}
-	ctx = memory.WithUser(ctx, user)
+	// The user types here at this computer, so their work is not isolated.
+	ctx = isolation.WithLocal(memory.WithUser(ctx, user))
 	var session memory.Session
 	switch {
 	case resume != "":

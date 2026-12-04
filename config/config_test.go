@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
 	"github.com/cristiangirlea/adanext-ada/tool"
@@ -36,6 +37,9 @@ func TestLoadRefusesInvalidSettings(t *testing.T) {
 		{`{` + basic + `} {}`, "settings"},
 		{`{` + basic + `,"exec":{"policy":"policy.json"}}`, "exec.policy must be an absolute path"},
 		{`{` + basic + `,"exec":{"shell":"bash"}}`, "unknown field"},
+		{`{` + basic + `,"isolation":{"mode":"user"}}`, "isolation.mode user is not available yet"},
+		{`{` + basic + `,"isolation":{"mode":"container"}}`, "isolation.image is required"},
+		{`{` + basic + `,"isolation":{"mode":"container","image":"alpine","network":"host"}}`, "unknown field"},
 	} {
 		if _, err := Load(settingsFile(t, tc.settings)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("Load(%q) = %v, want %q", tc.settings, err, tc.want)
@@ -245,4 +249,31 @@ func settingsFile(t *testing.T, value string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestBuildPassesIsolationToDelegation(t *testing.T) {
+	t.Setenv("HRN_TEST_CONFIG_HRN", "1")
+	home := t.TempDir()
+	t.Setenv("HRN_TEST_EXPECT_HOME", home)
+	root := t.TempDir()
+	l, err := Build(Settings{
+		DataDir:        t.TempDir(),
+		ChatProvider:   "local",
+		Providers:      []provider.Config{{Name: "local", Kind: "openai", BaseURL: "http://localhost"}},
+		WorkspaceRoots: []string{root},
+		HRN:            HRNSettings{Home: home, Path: os.Args[0], Backend: "configured"},
+		Isolation:      isolation.Settings{Mode: isolation.Container, Image: "ada-test-image", Gate: filepath.Join(root, "gate")},
+	}, os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Tools.Close(); l.Store.Close() })
+	input, _ := json.Marshal(map[string]string{"prompt": "review", "dir": root})
+	ctx := approval.WithSession(memory.WithUser(t.Context(), "owner"), "test-session")
+	if _, err := l.Tools.Run(ctx, "delegate_to_hrn", input); err == nil || !strings.Contains(err.Error(), "isolation.mode") {
+		t.Fatalf("a delegation from outside the desktop ran: %v", err)
+	}
+	if got, err := l.Tools.Run(isolation.WithLocal(ctx), "delegate_to_hrn", input); err != nil || !strings.Contains(got, "filtered") {
+		t.Fatalf("local delegation = %q, %v", got, err)
+	}
 }

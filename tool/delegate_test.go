@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/provider"
 	"github.com/cristiangirlea/adanext-ada/tool"
@@ -163,5 +164,24 @@ func TestDelegateRequiresConfiguredBackend(t *testing.T) {
 	input, _ := json.Marshal(map[string]string{"prompt": "review", "dir": root, "purpose": "review"})
 	if _, err := d.Run(t.Context(), input); err == nil || !strings.Contains(err.Error(), "hrn.backend is required") {
 		t.Fatalf("Run = %v", err)
+	}
+}
+
+func TestDelegateRefusedFromOutsideWhenIsolated(t *testing.T) {
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	root := t.TempDir()
+	raw, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
+	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: filepath.Join(t.TempDir(), "must-not-start")}, Mode: "readonly", Backend: "configured",
+		Isolation: isolation.Settings{Mode: isolation.Container, Image: "ada-test-image", Gate: filepath.Join(root, "gate")}}
+	if _, err := d.Run(t.Context(), raw); err == nil || !strings.Contains(err.Error(), "isolation.mode is container") {
+		t.Fatalf("a chat or schedule delegation ran while isolated: %v", err)
+	}
+	d.Options.HRNPath = os.Args[0]
+	if got, err := d.Run(isolation.WithLocal(t.Context()), raw); err != nil || !strings.Contains(got, "succeeded-run") {
+		t.Fatalf("a local delegation = %q, %v", got, err)
+	}
+	d.Isolation.Mode = isolation.None
+	if got, err := d.Run(t.Context(), raw); err != nil || !strings.Contains(got, "succeeded-run") {
+		t.Fatalf("without isolation = %q, %v", got, err)
 	}
 }

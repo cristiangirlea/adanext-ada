@@ -25,6 +25,9 @@ type Gate struct {
 	Path string `json:"path"`
 	// Policy is a policy file; empty means the gate's own default policy.
 	Policy string `json:"policy"`
+	// Wrap, when set, starts the gate inside another program, such as a container runtime: it
+	// gets the gate's command line, with Path as the gate's path in there, and returns the one to run.
+	Wrap func(gate []string) ([]string, error) `json:"-"`
 }
 
 // Options say who asked, for the audit line, and how long the command may run.
@@ -37,7 +40,8 @@ type Options struct {
 // the user's policy and audit directory.
 var gateEnv = []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"}
 
-func (g Gate) binary() (string, error) {
+// Binary returns the gate's absolute path on this computer.
+func (g Gate) Binary() (string, error) {
 	// The gate starts in the command's working directory, where a relative policy names another file.
 	if g.Policy != "" && !filepath.IsAbs(g.Policy) {
 		return "", fmt.Errorf("exec.policy must be an absolute path")
@@ -60,6 +64,22 @@ func (g Gate) binary() (string, error) {
 	return path, nil
 }
 
+// command returns the gate with args, started directly or through Wrap.
+func (g Gate) command(ctx context.Context, args ...string) (*exec.Cmd, string, error) {
+	if g.Wrap != nil {
+		argv, err := g.Wrap(append([]string{g.Path}, args...))
+		if err != nil {
+			return nil, "", err
+		}
+		return exec.CommandContext(ctx, argv[0], argv[1:]...), g.Path, nil
+	}
+	path, err := g.Binary()
+	if err != nil {
+		return nil, "", err
+	}
+	return exec.CommandContext(ctx, path, args...), path, nil
+}
+
 func (g Gate) policyArgs() []string {
 	if g.Policy == "" {
 		return nil
@@ -70,13 +90,12 @@ func (g Gate) policyArgs() []string {
 // Check asks the gate for a decision on a harmless command, so a binary that is not the gate, speaks
 // another protocol or cannot use the policy stops a command before it starts.
 func (g Gate) Check(ctx context.Context, env []string) error {
-	path, err := g.binary()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd, path, err := g.command(ctx, append([]string{"check", "--json"}, g.policyArgs()...)...)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, append([]string{"check", "--json"}, g.policyArgs()...)...)
 	cmd.Env = withGateEnv(env)
 	cmd.Stdin = strings.NewReader(`{"version":"` + Protocol + `","args":["ada-gate-check"]}`)
 	var stdout, stderr bytes.Buffer
@@ -112,10 +131,6 @@ func (g Gate) Command(argv []string, env []string, opts Options) (*exec.Cmd, err
 	if len(argv) == 0 || argv[0] == "" {
 		return nil, errors.New("no command to run")
 	}
-	path, err := g.binary()
-	if err != nil {
-		return nil, err
-	}
 	args := []string{"run", "--agent", "ada"}
 	if opts.Session != "" {
 		args = append(args, "--session", opts.Session)
@@ -124,7 +139,10 @@ func (g Gate) Command(argv []string, env []string, opts Options) (*exec.Cmd, err
 		args = append(args, "--timeout", opts.Timeout.String())
 	}
 	args = append(append(append(args, g.policyArgs()...), "--"), argv...)
-	cmd := exec.Command(path, args...)
+	cmd, _, err := g.command(context.Background(), args...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Env = withGateEnv(env)
 	return cmd, nil
 }
