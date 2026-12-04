@@ -30,6 +30,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: install the pinned adanext-exec for the gate test
+        # Not on Windows: its hosted runner is elevated, and the gate refuses to run elevated.
+        if: matrix.os != 'windows-latest'
+        run: |
+          GOBIN="$RUNNER_TEMP/gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@v0.1.0
+          echo "ADA_TEST_ADANEXT_EXEC=$RUNNER_TEMP/gate/adanext-exec" >> "$GITHUB_ENV"
       - run: go vet ./...
       - run: go build ./...
       - run: go test -count=1 ./...

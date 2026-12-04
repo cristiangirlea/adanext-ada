@@ -12,13 +12,15 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/config"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
 	"github.com/cristiangirlea/adanext-ada/schedule"
 )
 
 func TestScheduleCLI(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	data, _ := json.Marshal(map[string]string{"data_dir": dir, "chat_provider": "unused"})
+	gate := gatetest.Install(t, gatetest.Allow)
+	data, _ := json.Marshal(map[string]any{"data_dir": dir, "chat_provider": "unused", "exec": gate})
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +61,9 @@ func TestScheduleCLI(t *testing.T) {
 	id = must("add", "-spec", "every 1m", "-timeout", "30s", "-to", "absent:elsewhere", "-script", "--", exe, "-test.run=^$")
 	if out := must("run", id); !strings.Contains(out, "exit 0") {
 		t.Fatal(out)
+	}
+	if args := gatetest.Args(t, gate); !strings.Contains(args, "run\n--agent\nada\n--session\nschedule:"+id) || !strings.Contains(args, "--\n"+exe) {
+		t.Fatalf("the job did not run through the gate:\n%s", args)
 	}
 	if out := must("runs", "-n", "1"); !strings.Contains(out, id) || !strings.Contains(out, "false") {
 		t.Fatal(out)

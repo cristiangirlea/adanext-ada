@@ -7,11 +7,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
@@ -206,6 +208,14 @@ func TestScriptHelper(t *testing.T) {
 			}
 			fmt.Print("parent finished")
 			os.Exit(0)
+		case "marker":
+			os.WriteFile(os.Args[i+2], []byte("ran"), 0600)
+			os.Exit(0)
+		case "exit":
+			fmt.Print("the script's own output")
+			fmt.Fprintln(os.Stderr, "the script's own message")
+			code, _ := strconv.Atoi(os.Args[i+2])
+			os.Exit(code)
 		case "sleep":
 			time.Sleep(time.Minute)
 			os.Exit(0)
@@ -222,6 +232,7 @@ func TestScriptTailExitTimeoutAndModes(t *testing.T) {
 	r, now := fixture(t)
 	t.Setenv("ADA_TEST_PRIVATE", "filtered")
 	r.WithoutEnv = []string{"PATH"}
+	r.Gate = gatetest.Install(t, gatetest.Allow)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

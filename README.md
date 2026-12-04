@@ -123,6 +123,7 @@ I read `notes/todo.txt`.
 - [Approvals](docs/approvals.md)
 - [Scheduled jobs](docs/schedule.md)
 - [Learning](docs/learning.md)
+- [Security: commands and isolation](docs/security.md)
 
 Part of the AdaNext tools, with [AdaNext OS](https://github.com/cristiangirlea/adanext-os) as
 the desktop. Contributors and agents: read [AGENTS.md](AGENTS.md) first.

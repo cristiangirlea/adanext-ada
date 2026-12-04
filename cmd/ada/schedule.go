@@ -141,7 +141,7 @@ func runSchedule(ctx context.Context, store schedule.Store, s config.Settings, i
 	if idx < 0 {
 		return fmt.Errorf("unknown schedule job %q", id)
 	}
-	runner := schedule.Runner{Store: store, Owner: s.Owner, History: s.HistoryMessages, WithoutEnv: s.ProviderKeyEnv()}
+	runner := schedule.Runner{Store: store, Owner: s.Owner, History: s.HistoryMessages, WithoutEnv: s.ProviderKeyEnv(), Gate: &s.Exec}
 	if jobs[idx].Kind == "prompt" {
 		app, err := buildConversation(s)
 		if err != nil {
