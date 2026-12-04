@@ -8,20 +8,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/internal/proctree"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
-	"github.com/cristiangirlea/adanext-ada/tool"
 )
 
 type Runner struct {
@@ -215,18 +213,9 @@ func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
 	if r.Gate == nil {
 		return "", "", fmt.Errorf("script jobs run only through adanext-exec, and none is set up")
 	}
-	env := []string{}
-	for _, name := range tool.InheritedEnvNames() {
-		excluded := slices.ContainsFunc(r.WithoutEnv, func(key string) bool { return strings.EqualFold(key, name) })
-		if excluded {
-			if runtime.GOOS == "windows" && strings.EqualFold(name, "SYSTEMROOT") {
-				return "", "", fmt.Errorf("cannot exclude required Windows system environment")
-			}
-			continue
-		}
-		if v, ok := os.LookupEnv(name); ok {
-			env = append(env, name+"="+v)
-		}
+	env, err := childenv.Build(childenv.System, r.WithoutEnv)
+	if err != nil {
+		return "", "", err
 	}
 	if err := r.Gate.Check(ctx, env); err != nil {
 		return "", "", err

@@ -29,7 +29,7 @@ const reviewRun = "20261123-130000-112233"
 func learned(run, slug string) string { return "learned/" + run + "/" + slug }
 
 func init() {
-	if os.Getenv("ADA_KNOWLEDGE_HELPER") == "" || len(os.Args) < 3 {
+	if os.Getenv("HRN_TEST_KNOWLEDGE_HELPER") == "" || len(os.Args) < 3 {
 		return
 	}
 	if os.Args[1] == "exec" {
@@ -41,7 +41,7 @@ func init() {
 			os.Exit(2)
 		}
 		fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":%q}`+"\n", start.Attempt, firstRun)
-		fmt.Printf(`{"v":1,"seq":3,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s"}}`+"\n", start.Attempt, firstRun, os.Getenv("ADA_RUN_STATUS"), secondRun)
+		fmt.Printf(`{"v":1,"seq":3,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s"}}`+"\n", start.Attempt, firstRun, os.Getenv("HRN_TEST_RUN_STATUS"), secondRun)
 		os.Exit(0)
 	}
 	if os.Args[1] != "knowledge" {
@@ -72,10 +72,10 @@ func fakeKnowledge(args []string) error {
 	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		return fmt.Errorf("request permissions")
 	}
-	if os.Getenv("HRN_OPERATOR_TOKEN") != "" || os.Getenv("ADA_TEST_PROVIDER_KEY") != "" || os.Getenv("HRN_SERVER_URL") != "fake-url" || os.Getenv("HRN_TENANT_TOKEN") != "fake-tenant" {
+	if os.Getenv("HRN_OPERATOR_TOKEN") != "" || os.Getenv("HRN_TEST_PROVIDER_VAR") != "" || os.Getenv("HRN_SERVER_URL") != "fake-url" || os.Getenv("HRN_TENANT_TOKEN") != "fake-tenant" {
 		return fmt.Errorf("incorrect environment")
 	}
-	if err := os.WriteFile(os.Getenv("ADA_REQUEST_STAMP"), []byte(path), 0600); err != nil {
+	if err := os.WriteFile(os.Getenv("HRN_TEST_REQUEST_STAMP"), []byte(path), 0600); err != nil {
 		return err
 	}
 	var obj map[string]any
@@ -87,7 +87,7 @@ func fakeKnowledge(args []string) error {
 			return fmt.Errorf("incorrect %s", field)
 		}
 	}
-	mode := os.Getenv("ADA_KNOWLEDGE_HELPER")
+	mode := os.Getenv("HRN_TEST_KNOWLEDGE_HELPER")
 	if args[0] == "inspect" {
 		if len(obj) != 6 || obj["version_id"] != "v1" {
 			return fmt.Errorf("incorrect inspect request")
@@ -122,7 +122,7 @@ func fakeKnowledge(args []string) error {
 	if entries, ok := obj["entries"].([]any); !ok || len(entries) != 0 {
 		return fmt.Errorf("base entries")
 	}
-	runs := strings.Fields(os.Getenv("ADA_EXPECT_RUNS"))
+	runs := strings.Fields(os.Getenv("HRN_TEST_EXPECT_RUNS"))
 	var want []string
 	for _, id := range runs {
 		want = append(want, "-run", id)
@@ -148,7 +148,7 @@ func fakeKnowledge(args []string) error {
 	case "fail":
 		return fmt.Errorf("review failed %s%s", os.Getenv("HRN_TENANT_TOKEN"), strings.Repeat("x", 900))
 	case "raw-report":
-		fmt.Print(os.Getenv("ADA_FAKE_REPORT"))
+		fmt.Print(os.Getenv("HRN_TEST_FAKE_REPORT"))
 		return nil
 	case "overflow":
 		fmt.Print(strings.Repeat(" ", 1<<20))
@@ -229,17 +229,17 @@ func newKnowledgeCLI(t *testing.T) *knowledgeCLI {
 	dir := t.TempDir()
 	k := &knowledgeCLI{dir: dir, path: filepath.Join(dir, "config.json"), stamp: filepath.Join(dir, "request"), settings: map[string]any{
 		"data_dir": dir, "owner": "maintainer", "chat_provider": "local",
-		"providers": []map[string]string{{"kind": "openai", "name": "local", "model": "local", "base_url": "http://localhost", "api_key_env": "ADA_TEST_PROVIDER_KEY"}},
+		"providers": []map[string]string{{"kind": "openai", "name": "local", "model": "local", "base_url": "http://localhost", "api_key_env": "HRN_TEST_PROVIDER_VAR"}},
 		"hrn":       map[string]string{"path": os.Args[0], "backend": "codex"},
 		"knowledge": map[string]string{"tenant_id": "t", "project_id": "p", "backend": "scope", "model": "m", "revision": "r"},
 	}}
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
-	t.Setenv("ADA_EXPECT_RUNS", firstRun+" "+secondRun)
-	t.Setenv("ADA_REQUEST_STAMP", k.stamp)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun+" "+secondRun)
+	t.Setenv("HRN_TEST_REQUEST_STAMP", k.stamp)
 	t.Setenv("HRN_TENANT_TOKEN", "fake-tenant")
 	t.Setenv("HRN_OPERATOR_TOKEN", "fake-operator")
 	t.Setenv("HRN_SERVER_URL", "fake-url")
-	t.Setenv("ADA_TEST_PROVIDER_KEY", "filtered")
+	t.Setenv("HRN_TEST_PROVIDER_VAR", "filtered")
 	if err := os.Mkdir(filepath.Join(dir, "learning"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestKnowledgeReviewCLI(t *testing.T) {
 	k := newKnowledgeCLI(t)
 	k.journal(t, firstRun, secondRun)
 	for _, mode := range []string{"fail", "malformed", "wrong-scope", "signed", "active-only", "nonregular", "draft"} {
-		t.Setenv("ADA_KNOWLEDGE_HELPER", mode)
+		t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", mode)
 		out, _, err := k.invoke(t, "propose")
 		if mode != "draft" {
 			files, readErr := os.ReadDir(filepath.Join(k.dir, "learning", "knowledge"))
@@ -349,7 +349,7 @@ func TestKnowledgeReviewCLI(t *testing.T) {
 		{"wrong-id", "requested version and scope"}, {"wrong-project", "requested version and scope"},
 		{"admitted", ""},
 	} {
-		t.Setenv("ADA_KNOWLEDGE_HELPER", tc.mode)
+		t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", tc.mode)
 		_, _, err := k.invoke(t, "keep", p.ID, "-version", "v1")
 		if tc.reason != "" && (err == nil || !strings.Contains(err.Error(), tc.reason)) || tc.reason == "" && err != nil {
 			t.Fatal(tc, err)
@@ -380,13 +380,13 @@ func TestKnowledgeEmptyBatchAndReject(t *testing.T) {
 		ids = append(ids, fmt.Sprintf("20261123-120000-%06x", i))
 	}
 	k.journal(t, ids...)
-	t.Setenv("ADA_EXPECT_RUNS", strings.Join(ids[:10], " "))
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "none")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", strings.Join(ids[:10], " "))
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "none")
 	if out, _, err := k.invoke(t, "propose"); err != nil || out != "" {
 		t.Fatal(out, err)
 	}
-	t.Setenv("ADA_EXPECT_RUNS", ids[10])
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", ids[10])
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	out, _, err := k.invoke(t, "propose")
 	if err != nil || !strings.Contains(out, ids[10]) {
 		t.Fatal(out, err)
@@ -442,7 +442,7 @@ func TestOnlySuccessfulDelegateJournalsRun(t *testing.T) {
 	ctx := approval.WithSession(memory.WithUser(t.Context(), "other"), "abc")
 	raw, _ := json.Marshal(map[string]string{"prompt": "mention " + secondRun, "dir": k.dir})
 	path := filepath.Join(k.dir, "learning", "delegations.jsonl")
-	t.Setenv("ADA_RUN_STATUS", "failed")
+	t.Setenv("HRN_TEST_RUN_STATUS", "failed")
 	if _, err := app.Tools.Run(ctx, "delegate_to_hrn", raw); err == nil {
 		t.Fatal("failed run succeeded")
 	}
@@ -452,7 +452,7 @@ func TestOnlySuccessfulDelegateJournalsRun(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"run_id":"torn`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_RUN_STATUS", "ok")
+	t.Setenv("HRN_TEST_RUN_STATUS", "ok")
 	normal, err := app.Tools.Run(ctx, "delegate_to_hrn", raw)
 	if err != nil {
 		t.Fatal(err)
@@ -493,7 +493,7 @@ func newKnowledgeServe(t *testing.T) (*knowledgeCLI, *learningChat) {
 	k.journal(t, firstRun, secondRun)
 	c.settings.HRN.Path = os.Args[0]
 	c.settings.HRN.Backend = "codex"
-	t.Setenv("ADA_TEST_PROVIDER_KEY", "")
+	t.Setenv("HRN_TEST_PROVIDER_VAR", "")
 	c.settings.Knowledge = &config.KnowledgeSettings{TenantID: "t", ProjectID: "p", Backend: "scope", Model: "m", Revision: "r"}
 	return k, c
 }
@@ -550,7 +550,7 @@ func TestKnowledgeBackoffBeyondCapIsDue(t *testing.T) {
 
 func TestKnowledgeManualRetryDuringSweepBackoff(t *testing.T) {
 	k, c := newKnowledgeServe(t)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "fail")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "fail")
 	_, diag, err := k.invoke(t, "propose")
 	if err == nil {
 		t.Fatal("expected outage")
@@ -559,7 +559,7 @@ func TestKnowledgeManualRetryDuringSweepBackoff(t *testing.T) {
 	if err := os.Remove(k.stamp); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	lines := make(logLines, 32)
 	c.startLearning(lines)
 	lines.wait(t, "next knowledge review attempt")
@@ -583,7 +583,7 @@ func TestKnowledgeCallerCancellationLeavesRunsPending(t *testing.T) {
 	if err := os.WriteFile(statePath, []byte(state), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "wait")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "wait")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -605,7 +605,7 @@ func TestKnowledgeCallerCancellationLeavesRunsPending(t *testing.T) {
 	if data, err := os.ReadFile(statePath); err != nil || string(data) != state {
 		t.Fatalf("cancellation changed owner state: %s, %v", data, err)
 	}
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	if out, _, err := k.invoke(t, "propose"); err != nil || !strings.Contains(out, firstRun+", "+secondRun) {
 		t.Fatal("expected both runs on retry", out, err)
 	}
@@ -620,14 +620,14 @@ func TestKnowledgeReviewTimeoutBacksOffWithExplicitBackend(t *testing.T) {
 		t.Fatal(diag, err)
 	}
 	k.settings["learning"] = map[string]string{"knowledge_backend": "codex"}
-	t.Setenv("ADA_EXPECT_RUNS", firstRun)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "wait")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "wait")
 	_, diag, err := k.invoke(t, "propose")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 	k.checkBackoff(t, 1, diag)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	k.settings["hrn"].(map[string]string)["timeout"] = "30s"
 	if out, _, err := k.invoke(t, "propose"); err != nil || !strings.Contains(out, firstRun) {
 		t.Fatal(out, err)
@@ -678,8 +678,8 @@ func TestKnowledgeMixedOutcomesAndPendingDraft(t *testing.T) {
 	const failed = "20261123-120003-123456"
 	ids := []string{firstRun, secondRun, deferred, failed}
 	k.journal(t, ids...)
-	t.Setenv("ADA_EXPECT_RUNS", strings.Join(ids, " "))
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "mixed")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", strings.Join(ids, " "))
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "mixed")
 	out, diag, err := k.invoke(t, "propose")
 	if err != nil || !strings.Contains(out, "2 knowledge entries from runs "+firstRun) || strings.Contains(out, secondRun) ||
 		!strings.Contains(diag, failed) || !strings.Contains(diag, reviewRun) {
@@ -698,8 +698,8 @@ func TestKnowledgeMixedOutcomesAndPendingDraft(t *testing.T) {
 	if _, _, err := k.invoke(t, "reject", id); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_EXPECT_RUNS", deferred+" "+failed)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "none")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", deferred+" "+failed)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "none")
 	if out, _, err := k.invoke(t, "propose"); err != nil || out != "" {
 		t.Fatal(out, err)
 	}
@@ -708,9 +708,9 @@ func TestKnowledgeMixedOutcomesAndPendingDraft(t *testing.T) {
 func TestKnowledgeFailureLimit(t *testing.T) {
 	k := newKnowledgeCLI(t)
 	k.journal(t, firstRun)
-	t.Setenv("ADA_EXPECT_RUNS", firstRun)
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
 	for i, next := range []string{"failed-reviews", "failed-reviews", "deferred", "failed-reviews", "failed-reviews", "failed-reviews"} {
-		t.Setenv("ADA_KNOWLEDGE_HELPER", next)
+		t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", next)
 		if err := os.Remove(k.stamp); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
@@ -740,8 +740,8 @@ func TestKnowledgeFreshRunsBeforeRetries(t *testing.T) {
 	k := newKnowledgeCLI(t)
 	k.settings["hrn"].(map[string]string)["timeout"] = "100m"
 	k.journal(t, firstRun)
-	t.Setenv("ADA_EXPECT_RUNS", firstRun)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "failed-reviews")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "failed-reviews")
 	if _, _, err := k.invoke(t, "propose"); err != nil {
 		t.Fatal(err)
 	}
@@ -750,12 +750,12 @@ func TestKnowledgeFreshRunsBeforeRetries(t *testing.T) {
 		ids = append(ids, fmt.Sprintf("20261123-120010-%06x", i))
 	}
 	k.journal(t, ids...)
-	t.Setenv("ADA_EXPECT_RUNS", strings.Join(ids[1:], " "))
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "none")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", strings.Join(ids[1:], " "))
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "none")
 	if _, _, err := k.invoke(t, "propose"); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_EXPECT_RUNS", firstRun)
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
 	if _, _, err := k.invoke(t, "propose"); err != nil {
 		t.Fatal(err)
 	}
@@ -796,8 +796,8 @@ func (k *knowledgeCLI) checkBackoff(t *testing.T, failures int, diag string) {
 func TestKnowledgeOutageBackoff(t *testing.T) {
 	k := newKnowledgeCLI(t)
 	k.journal(t, firstRun)
-	t.Setenv("ADA_EXPECT_RUNS", firstRun)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "fail")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "fail")
 	for failures := 1; failures <= 9; failures++ {
 		_, diag, err := k.invoke(t, "propose")
 		if err == nil || !strings.Contains(err.Error(), "review failed") {
@@ -806,7 +806,7 @@ func TestKnowledgeOutageBackoff(t *testing.T) {
 		k.checkBackoff(t, failures, diag)
 	}
 	for _, mode := range []string{"failed-reviews", "fail", "draft"} {
-		t.Setenv("ADA_KNOWLEDGE_HELPER", mode)
+		t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", mode)
 		out, diag, err := k.invoke(t, "propose")
 		if mode == "fail" {
 			if err == nil {
@@ -827,8 +827,8 @@ func TestKnowledgeLegacyBatchFailuresDoNotRetireRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.journal(t, firstRun)
-	t.Setenv("ADA_EXPECT_RUNS", firstRun)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "failed-reviews")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "failed-reviews")
 	for i := 1; i <= 3; i++ {
 		_, diag, err := k.invoke(t, "propose")
 		if err != nil || !strings.Contains(diag, firstRun) || strings.Contains(diag, "marked runs reviewed") != (i == 3) {
@@ -857,9 +857,9 @@ func TestKnowledgeBatchFitsTimeout(t *testing.T) {
 	k := newKnowledgeCLI(t)
 	k.settings["hrn"].(map[string]string)["timeout"] = "20m"
 	k.journal(t, firstRun, secondRun, reviewRun)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "none")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "none")
 	for _, want := range []string{firstRun + " " + secondRun, reviewRun} {
-		t.Setenv("ADA_EXPECT_RUNS", want)
+		t.Setenv("HRN_TEST_EXPECT_RUNS", want)
 		if _, _, err := k.invoke(t, "propose"); err != nil {
 			t.Fatal(err)
 		}
@@ -872,8 +872,8 @@ func TestKnowledgeRefusedDraftOutcomes(t *testing.T) {
 	const deferred = "20261123-120002-123456"
 	const failed = "20261123-120003-123456"
 	k.journal(t, firstRun, secondRun, deferred, failed)
-	t.Setenv("ADA_EXPECT_RUNS", strings.Join([]string{firstRun, secondRun, deferred, failed}, " "))
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "refused-mixed")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", strings.Join([]string{firstRun, secondRun, deferred, failed}, " "))
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "refused-mixed")
 	out, diag, err := k.invoke(t, "propose")
 	if out != "" || err == nil || !strings.Contains(err.Error(), "invalid knowledge draft") {
 		t.Fatal(out, diag, err)
@@ -883,16 +883,16 @@ func TestKnowledgeRefusedDraftOutcomes(t *testing.T) {
 	if err != nil || len(files) != 0 {
 		t.Fatal(files, err)
 	}
-	t.Setenv("ADA_EXPECT_RUNS", strings.Join([]string{firstRun, deferred, failed}, " "))
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "failed-reviews")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", strings.Join([]string{firstRun, deferred, failed}, " "))
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "failed-reviews")
 	for i := range 2 {
 		_, diag, err := k.invoke(t, "propose")
 		if err != nil || (i == 1) != strings.Contains(diag, "consecutive failures: "+failed) {
 			t.Fatal(diag, err)
 		}
 	}
-	t.Setenv("ADA_EXPECT_RUNS", firstRun+" "+deferred)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun+" "+deferred)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	if out, _, err := k.invoke(t, "propose"); err != nil || !strings.Contains(out, firstRun) || !strings.Contains(out, deferred) {
 		t.Fatal(out, err)
 	}
@@ -906,7 +906,7 @@ func TestKnowledgeDraftFile(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			k := newKnowledgeCLI(t)
 			k.journal(t, firstRun, secondRun)
-			t.Setenv("ADA_KNOWLEDGE_HELPER", tc.mode)
+			t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", tc.mode)
 			out, diag, err := k.invoke(t, "propose")
 			if tc.refusal == "" {
 				if err != nil || !strings.Contains(out, firstRun) {
@@ -929,15 +929,15 @@ func TestKnowledgeDraftFile(t *testing.T) {
 func TestKnowledgeNothingEligible(t *testing.T) {
 	k := newKnowledgeCLI(t)
 	k.journal(t, firstRun, secondRun)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "raw-report")
-	t.Setenv("ADA_FAKE_REPORT", fmt.Sprintf(`{"draft":"","proposed":0,"kept":0,"reviewed":[],"skipped":[{"run":%q,"reason":"other repo"}],"deferred":[{"run":%q,"reason":"still running"}],"failed":[]}`, firstRun, secondRun))
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "raw-report")
+	t.Setenv("HRN_TEST_FAKE_REPORT", fmt.Sprintf(`{"draft":"","proposed":0,"kept":0,"reviewed":[],"skipped":[{"run":%q,"reason":"other repo"}],"deferred":[{"run":%q,"reason":"still running"}],"failed":[]}`, firstRun, secondRun))
 	if out, _, err := k.invoke(t, "propose"); err != nil || out != "" {
 		t.Fatal(out, err)
 	}
 	const fresh = "20261123-120003-123456"
 	k.journal(t, firstRun, secondRun, fresh)
-	t.Setenv("ADA_EXPECT_RUNS", fresh+" "+secondRun)
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_EXPECT_RUNS", fresh+" "+secondRun)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	if out, _, err := k.invoke(t, "propose"); err != nil || !strings.Contains(out, secondRun) {
 		t.Fatal(out, err)
 	}
@@ -946,7 +946,7 @@ func TestKnowledgeNothingEligible(t *testing.T) {
 func TestKnowledgeInvalidSummaryRetries(t *testing.T) {
 	k := newKnowledgeCLI(t)
 	k.journal(t, firstRun)
-	t.Setenv("ADA_EXPECT_RUNS", firstRun)
+	t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
 	base := fmt.Sprintf(`{"draft":"","proposed":0,"kept":0,"reviewed":[%q],"skipped":[],"deferred":[],"failed":[]}`, firstRun)
 	for _, raw := range []string{
 		"{}", base + "{}", strings.Replace(base, `"kept":0`, `"kept":0,"kept":0`, 1),
@@ -960,17 +960,17 @@ func TestKnowledgeInvalidSummaryRetries(t *testing.T) {
 		fmt.Sprintf(`{"draft":"","proposed":0,"kept":0,"reviewed":[],"skipped":[],"deferred":[{"run":%q,"reason":"x","extra":1}],"failed":[]}`, firstRun),
 		fmt.Sprintf(`{"draft":"","proposed":0,"kept":0,"reviewed":[],"skipped":[],"deferred":[],"failed":[{"run":%q,"review_run":"","error":"x"}]}`, firstRun),
 	} {
-		t.Setenv("ADA_KNOWLEDGE_HELPER", "raw-report")
-		t.Setenv("ADA_FAKE_REPORT", raw)
+		t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "raw-report")
+		t.Setenv("HRN_TEST_FAKE_REPORT", raw)
 		if out, _, err := k.invoke(t, "propose"); err == nil || out != "" {
 			t.Fatalf("accepted %s: %q, %v", raw, out, err)
 		}
 	}
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "overflow")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "overflow")
 	if _, _, err := k.invoke(t, "propose"); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "draft")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	if out, _, err := k.invoke(t, "propose"); err != nil || !strings.Contains(out, firstRun) {
 		t.Fatal(out, err)
 	}

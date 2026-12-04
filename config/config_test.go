@@ -72,10 +72,10 @@ func TestDelegateSkillSetting(t *testing.T) {
 		if err != nil || !s.Learning.Skills {
 			t.Fatal(err)
 		}
-		t.Setenv("ADA_TEST_CONFIG_HRN", "1")
-		t.Setenv("ADA_TEST_EXPECT_HOME", root)
+		t.Setenv("HRN_TEST_CONFIG_HRN", "1")
+		t.Setenv("HRN_TEST_EXPECT_HOME", root)
 		s.HRN.Home = root
-		t.Setenv("ADA_EXPECT_SKILLS", fmt.Sprint(skills))
+		t.Setenv("HRN_TEST_EXPECT_SKILLS", fmt.Sprint(skills))
 		app, err := Build(s, os.Getenv)
 		if err != nil {
 			t.Fatal(err)
@@ -123,41 +123,49 @@ func TestBuildMCPStartupTimeout(t *testing.T) {
 }
 
 func TestBuildFiltersEveryProviderKeyFromHRN(t *testing.T) {
-	t.Setenv("ADA_TEST_CONFIG_HRN", "1")
+	t.Setenv("HRN_TEST_CONFIG_HRN", "1")
 	home := t.TempDir()
-	t.Setenv("ADA_TEST_EXPECT_HOME", home)
+	t.Setenv("HRN_TEST_EXPECT_HOME", home)
 	t.Setenv("HRN_HOME", t.TempDir())
-	t.Setenv("ADA_TEST_CONFIG_SELECTED_KEY", "fixture")
-	t.Setenv("ADA_TEST_CONFIG_UNUSED_KEY", "fixture")
-	root := t.TempDir()
-	l, err := Build(Settings{
-		DataDir:      t.TempDir(),
-		ChatProvider: "local",
-		Providers: []provider.Config{
-			{Name: "local", Kind: "openai", BaseURL: "http://localhost", APIKeyEnv: "ADA_TEST_CONFIG_SELECTED_KEY"},
-			{Name: "unused", APIKeyEnv: "ADA_TEST_CONFIG_UNUSED_KEY"},
-		},
-		Knowledge:      &KnowledgeSettings{TenantID: "t", ProjectID: "p", Backend: "b", Model: "m", Revision: "r"},
-		WorkspaceRoots: []string{root},
-		HRN:            HRNSettings{Home: home, Path: os.Args[0], Backend: "configured"},
-	}, os.Getenv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Tools.Close(); l.Store.Close() })
-	input, _ := json.Marshal(map[string]string{"prompt": "review", "dir": root})
-	ctx := approval.WithSession(memory.WithUser(t.Context(), "owner"), "test-session")
-	if got, err := l.Tools.Run(ctx, "delegate_to_hrn", input); err != nil || !strings.Contains(got, "filtered") {
-		t.Fatalf("delegate = %q, %v", got, err)
-	}
-	if got, err := l.Tools.Run(t.Context(), "search_knowledge", []byte(`{"query":"test"}`)); err != nil || got != "empty" {
-		t.Fatal(got, err)
+	t.Setenv("HRN_TEST_CONFIG_SELECTED", "fixture")
+	t.Setenv("HRN_TEST_CONFIG_UNUSED", "fixture")
+	t.Setenv("ANTHROPIC_API_KEY", "fixture")
+	for _, metered := range []bool{false, true} {
+		if metered {
+			t.Setenv("HRN_TEST_EXPECT_METERED", "1")
+		}
+		root := t.TempDir()
+		l, err := Build(Settings{
+			DataDir:      t.TempDir(),
+			ChatProvider: "local",
+			AllowMetered: metered,
+			Providers: []provider.Config{
+				{Name: "local", Kind: "openai", BaseURL: "http://localhost", APIKeyEnv: "HRN_TEST_CONFIG_SELECTED"},
+				{Name: "unused", APIKeyEnv: "HRN_TEST_CONFIG_UNUSED"},
+			},
+			Knowledge:      &KnowledgeSettings{TenantID: "t", ProjectID: "p", Backend: "b", Model: "m", Revision: "r"},
+			WorkspaceRoots: []string{root},
+			HRN:            HRNSettings{Home: home, Path: os.Args[0], Backend: "configured"},
+		}, os.Getenv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, _ := json.Marshal(map[string]string{"prompt": "review", "dir": root})
+		ctx := approval.WithSession(memory.WithUser(t.Context(), "owner"), "test-session")
+		if got, err := l.Tools.Run(ctx, "delegate_to_hrn", input); err != nil || !strings.Contains(got, "filtered") {
+			t.Fatalf("allow_metered %v: delegate = %q, %v", metered, got, err)
+		}
+		if got, err := l.Tools.Run(t.Context(), "search_knowledge", []byte(`{"query":"test"}`)); err != nil || got != "empty" {
+			t.Fatal(got, err)
+		}
+		l.Tools.Close()
+		l.Store.Close()
 	}
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv("ADA_TEST_CONFIG_HRN") == "1" {
-		if os.Getenv("HRN_HOME") != os.Getenv("ADA_TEST_EXPECT_HOME") {
+	if os.Getenv("HRN_TEST_CONFIG_HRN") == "1" {
+		if os.Getenv("HRN_HOME") != os.Getenv("HRN_TEST_EXPECT_HOME") {
 			fmt.Fprintln(os.Stderr, "wrong hrn home")
 			os.Exit(2)
 		}
@@ -165,10 +173,14 @@ func TestMain(m *testing.M) {
 			fmt.Println(`{"empty_reason":"empty"}`)
 			os.Exit(0)
 		}
-		_, selected := os.LookupEnv("ADA_TEST_CONFIG_SELECTED_KEY")
-		_, unused := os.LookupEnv("ADA_TEST_CONFIG_UNUSED_KEY")
+		_, selected := os.LookupEnv("HRN_TEST_CONFIG_SELECTED")
+		_, unused := os.LookupEnv("HRN_TEST_CONFIG_UNUSED")
 		if selected || unused {
 			fmt.Fprintln(os.Stderr, "provider variable reached hrn")
+			os.Exit(2)
+		}
+		if _, key := os.LookupEnv("ANTHROPIC_API_KEY"); key != (os.Getenv("HRN_TEST_EXPECT_METERED") == "1") {
+			fmt.Fprintln(os.Stderr, "allow_metered did not decide the API key")
 			os.Exit(2)
 		}
 		fmt.Println(`{"v":1,"seq":1,"type":"hello","protocol":"v1"}`)
@@ -180,7 +192,7 @@ func TestMain(m *testing.M) {
 		if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &start) != nil || start.AttemptID == "" {
 			os.Exit(2)
 		}
-		if want := os.Getenv("ADA_EXPECT_SKILLS"); want != "" {
+		if want := os.Getenv("HRN_TEST_EXPECT_SKILLS"); want != "" {
 			raw, ok := start.Task["skills"]
 			if ok != (want == "true") || ok && string(raw) != "true" {
 				os.Exit(2)

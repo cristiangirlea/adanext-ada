@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/memory"
 	p "github.com/cristiangirlea/harness/contracts/pluginproto"
 )
 
@@ -150,6 +151,19 @@ func TestManifestRefusesHRNCredentials(t *testing.T) {
 		}
 		if _, err := ch.Manifest(); err != nil {
 			t.Fatalf("refused %s: %v", name, err)
+		}
+	}
+}
+
+func TestManifestRefusesNamesOtherProgramsGet(t *testing.T) {
+	ch := Settings{Name: "echo", Path: filepath.Join(t.TempDir(), "bin")}
+	for _, name := range []string{"PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "LC_CTYPE"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(ch.Path), "channel.json"), []byte(`{"name":"echo","secret_env":"`+name+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ch.Manifest()
+		if err == nil || !strings.Contains(err.Error(), "other programs") || strings.Contains(err.Error(), name) {
+			t.Fatalf("manifest naming %s: %v", name, err)
 		}
 	}
 }
@@ -342,5 +356,31 @@ func TestHandshakeTimeoutRetries(t *testing.T) {
 	retry, err := h.connected(t.Context(), &process{in: stdin, out: r}, time.Millisecond)
 	if !retry || err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("handshake: retry=%v err=%v", retry, err)
+	}
+}
+
+func TestServeRefusesChannelsSharingASecret(t *testing.T) {
+	dir := t.TempDir()
+	m, err := memory.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	second := "ADA_TEST_SHARED_SECRET"
+	if runtime.GOOS == "windows" {
+		second = "ada_test_shared_secret"
+	}
+	var settings []Settings
+	for name, secret := range map[string]string{"first": "ADA_TEST_SHARED_SECRET", "second": second} {
+		bin := filepath.Join(t.TempDir(), "bin")
+		if err := os.WriteFile(filepath.Join(filepath.Dir(bin), "channel.json"), []byte(`{"name":"`+name+`","secret_env":"`+secret+`"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		settings = append(settings, Settings{Name: name, Path: bin, Enabled: true})
+	}
+	s := Service{Store: m, Owner: "owner"}
+	err = s.Serve(t.Context(), dir, settings)
+	if err == nil || strings.Count(err.Error(), "neither starts") != 2 || strings.Contains(err.Error(), "SHARED") {
+		t.Fatal(err)
 	}
 }

@@ -32,7 +32,7 @@ func TestDelegationApprovals(t *testing.T) {
 		{"auto", "absent", "no way to ask for approval here"}, {"readonly", "absent", ""},
 	} {
 		t.Run(tc.mode+"-"+tc.decision, func(t *testing.T) {
-			t.Setenv("ADA_TEST_DELEGATE", tc.mode)
+			t.Setenv("HRN_TEST_DELEGATE", tc.mode)
 			root := t.TempDir()
 			data := t.TempDir()
 			reg := &tool.Registry{Recorder: approval.Log(data), ApprovalTimeout: time.Minute}

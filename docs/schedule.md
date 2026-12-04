@@ -30,7 +30,7 @@ working directory at `<data_dir>/schedule/work`: the gate's policy decides
 whether it runs, the gate stops its whole process tree at the job's timeout,
 and the gate writes one audit line for it. Without the gate a script does not
 run; see [Security](security.md#commands). Quote arguments for your terminal.
-Ada supplies common system environment variables and excludes configured
+Ada supplies the system variables listed in [Security](security.md#environment) and excludes configured
 provider key variables. Only the local CLI can create scripts. A script runs
 with the OS permissions of the account running Ada.
 

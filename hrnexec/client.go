@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/internal/proctree"
 )
 
@@ -35,6 +36,8 @@ type Options struct {
 	HRNHome    string
 	Grace      time.Duration
 	WithoutEnv []string
+	// MeteredKeys passes the metered API keys hrn's api backend needs; set only with allow_metered.
+	MeteredKeys bool
 }
 
 type Task struct {
@@ -259,12 +262,9 @@ func hrnCommand(opts Options, args ...string) (*exec.Cmd, error) {
 	setProcessAttributes(cmd)
 	// Operator rights never reach a process Ada starts; hrn runs tasks with the tenant credential.
 	without := append(slices.Clone(opts.WithoutEnv), "HRN_OPERATOR_TOKEN")
-	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		return name != "" && slices.ContainsFunc(without, func(excluded string) bool {
-			return name == excluded || runtime.GOOS == "windows" && strings.EqualFold(name, excluded)
-		})
-	})
+	if cmd.Env, err = childenv.HRN(without, opts.MeteredKeys); err != nil {
+		return nil, err
+	}
 	if opts.HRNHome != "" {
 		cmd.Env = append(cmd.Environ(), "HRN_HOME="+opts.HRNHome)
 	}

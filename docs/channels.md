@@ -29,7 +29,12 @@ plugin receives the common system variables used for MCP and its own declared
 secret. Configured provider key variables are excluded. A manifest whose
 `secret_env` names an hrn variable (any name starting `HRN_`, such as
 `HRN_OPERATOR_TOKEN` or `HRN_TENANT_TOKEN`; on Windows in any case) is refused
-and its plugin does not start, so no plugin is handed hrn's tokens. A plugin
+and its plugin does not start, so no plugin is handed hrn's tokens. So is one
+whose `secret_env` names a variable Ada passes to other programs (`PATH`,
+`HOME`, a proxy, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, any `LC_`
+name; see [Security](security.md#environment)), since that program would get
+the plugin's token too. Two enabled channels whose manifests name the same
+`secret_env` both fail to start, so neither plugin gets the other's token. A plugin
 still runs as the same user as Ada; separating them belongs to the isolation
 slice. The hosts list
 documents intended network destinations. Network enforcement belongs to the

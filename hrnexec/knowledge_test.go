@@ -14,7 +14,7 @@ import (
 )
 
 func init() {
-	if len(os.Args) != 4 || os.Args[1] != "knowledge" || os.Args[2] != "search" || os.Getenv("ADA_TEST_KNOWLEDGE") == "" {
+	if len(os.Args) != 4 || os.Args[1] != "knowledge" || os.Args[2] != "search" || os.Getenv("HRN_TEST_KNOWLEDGE") == "" {
 		return
 	}
 	info, err := os.Stat(os.Args[3])
@@ -23,7 +23,7 @@ func init() {
 	}
 	data, err := os.ReadFile(os.Args[3])
 	var fields map[string]string
-	if err != nil || json.Unmarshal(data, &fields) != nil || len(fields) != 6 || fields["tenant_id"] != "t" || fields["project_id"] != "p" || fields["backend"] != "b" || fields["model"] != "m" || fields["revision"] != "r" || fields["query"] != "q" || os.Getenv("ADA_TEST_EXCLUDE") != "" || os.Getenv("HRN_TENANT_TOKEN") != os.Getenv("ADA_TEST_WANT_TENANT") {
+	if err != nil || json.Unmarshal(data, &fields) != nil || len(fields) != 6 || fields["tenant_id"] != "t" || fields["project_id"] != "p" || fields["backend"] != "b" || fields["model"] != "m" || fields["revision"] != "r" || fields["query"] != "q" || os.Getenv("HRN_TEST_EXCLUDE") != "" || os.Getenv("HRN_TENANT_TOKEN") != os.Getenv("HRN_TEST_WANT_TENANT") {
 		fmt.Fprint(os.Stderr, "invalid helper request")
 		os.Exit(2)
 	}
@@ -31,11 +31,11 @@ func init() {
 		fmt.Fprint(os.Stderr, "operator token reached hrn")
 		os.Exit(2)
 	}
-	if err := os.WriteFile(os.Getenv("ADA_REQUEST_PATH"), []byte(os.Args[3]), 0600); err != nil {
+	if err := os.WriteFile(os.Getenv("HRN_TEST_REQUEST_PATH"), []byte(os.Args[3]), 0600); err != nil {
 		os.Exit(3)
 	}
 	packet := `{"version_id":"v","audit_id":"a","entries":[{"key":"k","content":"c","source":"s","excerpt":true}]}`
-	switch os.Getenv("ADA_TEST_KNOWLEDGE") {
+	switch os.Getenv("HRN_TEST_KNOWLEDGE") {
 	case "wrapped":
 		fmt.Print(`{"packet":` + packet + "}")
 	case "direct":
@@ -57,9 +57,9 @@ func init() {
 
 func TestCancelRunningKnowledge(t *testing.T) {
 	stamp := filepath.Join(t.TempDir(), "path")
-	t.Setenv("ADA_REQUEST_PATH", stamp)
-	t.Setenv("ADA_TEST_KNOWLEDGE", "wait")
-	t.Setenv("ADA_TEST_EXCLUDE", "")
+	t.Setenv("HRN_TEST_REQUEST_PATH", stamp)
+	t.Setenv("HRN_TEST_KNOWLEDGE", "wait")
+	t.Setenv("HRN_TEST_EXCLUDE", "")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -92,15 +92,15 @@ func TestKnowledgeSubprocess(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp := t.TempDir() + "/path"
-	t.Setenv("ADA_REQUEST_PATH", stamp)
-	t.Setenv("ADA_TEST_EXCLUDE", "excluded")
+	t.Setenv("HRN_TEST_REQUEST_PATH", stamp)
+	t.Setenv("HRN_TEST_EXCLUDE", "excluded")
 	t.Setenv("HRN_TENANT_TOKEN", "synthetic-value")
-	t.Setenv("ADA_TEST_WANT_TENANT", "synthetic-value")
+	t.Setenv("HRN_TEST_WANT_TENANT", "synthetic-value")
 	t.Setenv("HRN_OPERATOR_TOKEN", "synthetic-operator")
 	t.Setenv("HRN_SERVER_URL", "synthetic-url")
 	for _, shape := range []string{"direct", "wrapped", "fail", "large", "malformed", "unrelated"} {
-		t.Setenv("ADA_TEST_KNOWLEDGE", shape)
-		p, err := SearchKnowledge(t.Context(), Options{HRNPath: path, WithoutEnv: []string{"ADA_TEST_EXCLUDE"}}, KnowledgeRequest{TenantID: "t", ProjectID: "p", Backend: "b", Model: "m", Revision: "r", Query: "q"})
+		t.Setenv("HRN_TEST_KNOWLEDGE", shape)
+		p, err := SearchKnowledge(t.Context(), Options{HRNPath: path, WithoutEnv: []string{"HRN_TEST_EXCLUDE"}}, KnowledgeRequest{TenantID: "t", ProjectID: "p", Backend: "b", Model: "m", Revision: "r", Query: "q"})
 		switch shape {
 		case "fail":
 			if err == nil || !strings.Contains(err.Error(), "failure") || strings.Contains(err.Error(), "synthetic") || strings.Count(err.Error(), "x") > 512 {
