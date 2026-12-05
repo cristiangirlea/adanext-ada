@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- hrn: a delegated run shows its run ID and progress while it runs, on stderr in `ada chat` and as at most four replies per run in a channel; each line is one tool call or command, with likely credentials replaced by `[redacted]` (#36)
+
 ## [0.1.1] - 2026-12-04
 
 ### Security
