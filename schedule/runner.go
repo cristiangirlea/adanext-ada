@@ -17,6 +17,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/internal/proctree"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
@@ -29,6 +30,7 @@ type Runner struct {
 	History    int
 	WithoutEnv []string
 	Gate       *execgate.Gate
+	Isolation  *isolation.Settings
 	Deliver    func(context.Context, Target, string) error
 	Status     func(string)
 	Now        func() time.Time
@@ -209,33 +211,61 @@ func (t *outputTail) Write(p []byte) (int, error) {
 // so the gate stops the script and writes its audit line first.
 var gateGrace = 10 * time.Second
 
-func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
+func (r *Runner) script(ctx context.Context, j Job) (output, status string, err error) {
 	if r.Gate == nil {
 		return "", "", fmt.Errorf("script jobs run only through adanext-exec, and none is set up")
 	}
-	env, err := childenv.Build(childenv.System, r.WithoutEnv)
-	if err != nil {
-		return "", "", err
-	}
-	if err := r.Gate.Check(ctx, env); err != nil {
-		return "", "", err
-	}
-	cmd, err := r.Gate.Command(j.Argv, env, execgate.Options{Session: "schedule:" + j.ID, Timeout: j.Budget.Timeout})
-	if err != nil {
-		return "", "", err
-	}
-	cmd.WaitDelay = time.Second
+	var work, state string
 	err = r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
-		if err := root.MkdirAll("work", 0700); err != nil {
-			return err
+		for _, dir := range []string{"work", "gate-state"} {
+			if err := root.MkdirAll(dir, 0700); err != nil {
+				return err
+			}
 		}
 		var err error
-		cmd.Dir, err = filepath.Abs(filepath.Join(root.Name(), "work"))
+		if work, err = filepath.Abs(filepath.Join(root.Name(), "work")); err != nil {
+			return err
+		}
+		state, err = filepath.Abs(filepath.Join(root.Name(), "gate-state"))
 		return err
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("prepare script directory: %w", err)
 	}
+	gate := r.Gate
+	env, err := childenv.Build(childenv.System, r.WithoutEnv)
+	if err != nil {
+		return "", "", err
+	}
+	// A script job always starts from a schedule, so it runs isolated whenever isolation is on.
+	if r.Isolation != nil && r.Isolation.On() {
+		run, perr := r.Isolation.Prepare(*r.Gate, work, state, r.WithoutEnv)
+		if perr != nil {
+			return "", "", perr
+		}
+		defer func() {
+			// A container that outlived the run, or audit lines that could not be kept, are reported.
+			if rerr := run.Remove(); rerr != nil {
+				r.log(fmt.Sprintf("schedule: job %s: %v", j.ID, rerr))
+				if err != nil {
+					// The caller reports err in place of the output.
+					err = errors.Join(err, rerr)
+				} else {
+					output += "\n" + rerr.Error()
+				}
+			}
+		}()
+		gate, env = &run.Gate, run.Env
+	}
+	if err := gate.Check(ctx, env); err != nil {
+		return "", "", err
+	}
+	cmd, err := gate.Command(j.Argv, env, execgate.Options{Session: "schedule:" + j.ID, Timeout: j.Budget.Timeout})
+	if err != nil {
+		return "", "", err
+	}
+	cmd.WaitDelay = time.Second
+	cmd.Dir = work
 	ctx, cancel := context.WithTimeout(ctx, j.Budget.Timeout+gateGrace)
 	defer cancel()
 	var mu sync.Mutex

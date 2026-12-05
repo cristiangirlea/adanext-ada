@@ -12,10 +12,12 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
+	"github.com/cristiangirlea/adanext-ada/isolation/isolationtest"
 )
 
 func TestMain(m *testing.M) {
 	gatetest.Main()
+	isolationtest.Main()
 	os.Exit(m.Run())
 }
 

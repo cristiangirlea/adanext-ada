@@ -64,14 +64,66 @@ in the lists above, or any `HRN_`, `GCM_` or `LC_` name, is refused, and so are 
 whose manifests name the same `secret_env`: neither starts. Other variables you set for
 yourself, such as a token for another tool, reach none of these programs.
 
+## Isolation
+
+Scheduled script jobs can run isolated, and delegations from a chat channel or a schedule are
+then refused. The setting:
+
+```json
+"isolation": {
+  "mode": "container",
+  "runtime": "docker",
+  "image": "alpine:3.22",
+  "gate": "/absolute/path/to/linux/adanext-exec",
+  "write": false
+}
+```
+
+`mode` is `none` (the default) or `container`. In container mode:
+
+- **Script jobs** run in a fresh container of `image` (it needs a shell and the script's own
+  tools, and must already be on the host: Ada never pulls one), started with `runtime` (`docker` or `podman`, by name or path). The container sees
+  only the job's work folder, at `/work`, read-only unless `write` is `true`. Its root file
+  system is read-only, apart from a scratch `/tmp`. It has no network, no capabilities, no
+  privilege escalation, at most 256 processes, and it never runs as root.
+- **The gate runs inside the container.** Ada mounts adanext-exec into it, read-only: `gate`,
+  or `exec.path` when `gate` is empty. The policy is `exec.policy`, or the user's default
+  policy file (`adanext-exec/policy.json` in the user's config folder) when that is empty, also
+  mounted read-only; with neither, the gate's built-in rules apply. So the policy judges the script's own command, and the timeout stops its whole
+  tree in there. The handshake runs in a container of its own first, so a missing image or
+  runtime fails the job before the script starts. Each container writes its audit lines to a
+  folder of its own; afterwards Ada appends them to `schedule/gate-state/adanext-exec/audit` in
+  its data directory, not the gate's usual state directory, and removes both containers. A
+  container or audit folder it could not clean up is reported in the job's output, and a
+  container it could not remove is tried again with the next script job. If Ada
+  stopped during a job, the next script job removes that job's container and keeps its audit
+  lines, once.
+- **Delegated hrn runs** started from a chat channel or a schedule are refused: hrn needs a
+  model's network and its agent programs, which an isolated run cannot have until network
+  limits exist. A delegation from `ada chat` at this computer runs as before.
+
+Container mode needs a Linux host with a rootful Docker, or podman (Ada adds
+`--userns=keep-id`). The gate checks that its policy and audit folder belong to the user it
+runs as. A Linux host's bind mounts keep the user's ids; Docker Desktop's on Windows and macOS
+show every file as root's, so there the gate refuses and nothing runs. Windows gets its own
+isolation through a low-privilege account, in a later part of this work.
+
 ### What it does not cover yet
 
 - The gate's matching is textual: it stops plausible accidents, not a determined program. A
   script runs with the OS permissions of the account running Ada.
+- In container mode the script runs as the same user as the gate inside, so it can add, change or
+  delete lines in its own call's audit folder. That folder is a writable folder on the host even
+  with `write: false`, with no size limit, so a script can fill the disk that holds Ada's data
+  directory. Ada keeps only the gate's day files from it, at most 1 MiB per call; read those
+  lines as the gate's record of that container, not as proof.
+- In container mode the learning pass of `ada serve` that proposes project knowledge still
+  starts hrn on the host; how it should run is open (#38).
 - Delegated hrn runs do not yet go through the gate; that waits for hrn to accept the gate per
   task (cristiangirlea/harness#1015).
-- A program still runs as the account running Ada and can read the files that account can,
-  including where a token is kept on disk. Separating them is the isolation pieces' work.
+- Without isolation, a program still runs as the account running Ada and can read the files
+  that account can, including where a token is kept on disk. In container mode a script job
+  cannot; a low-privilege account and network limits for isolated work are still to come.
 - Ada's own git commands for learning (fixed arguments, repository hooks turned off) and the
   programs it keeps running (MCP servers, channel plugins) are started directly. They are
   programs Ada is configured to run, not commands a chat or a job writes.

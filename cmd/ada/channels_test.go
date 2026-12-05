@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
+	"github.com/cristiangirlea/adanext-ada/isolation/isolationtest"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	p "github.com/cristiangirlea/harness/contracts/pluginproto"
 )
@@ -31,6 +32,7 @@ import (
 // The copied binary bridges a test-controlled fake service to the plugin pipes.
 func TestMain(m *testing.M) {
 	gatetest.Main()
+	isolationtest.Main()
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "ada-fake-channel") {
 		if len(os.Args) > 1 && os.Args[1] == "tree-child" {
 			c, err := net.Dial("tcp", os.Args[2])
