@@ -1,5 +1,6 @@
-// Package isolation runs work started from outside the desktop (a chat channel or a schedule) in a
-// container that sees only its own folder, with the adanext-exec gate inside it.
+// Package isolation runs work started from outside the desktop (a chat channel or a schedule) away
+// from the user's own files: in a container that sees only its own folder, or as a low-privilege
+// account, with the adanext-exec gate inside either.
 package isolation
 
 import (
@@ -25,10 +26,11 @@ import (
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 )
 
-// Modes a user can choose; "user" waits for its own piece of the safety slice.
+// Modes a user can choose.
 const (
 	None      = "none"
 	Container = "container"
+	User      = "user"
 )
 
 // Paths inside the container.
@@ -41,15 +43,19 @@ const (
 
 // Settings is the isolation setting.
 type Settings struct {
-	// Mode is none (the default) or container.
+	// Mode is none (the default), container or user.
 	Mode string `json:"mode"`
+	// Account is the low-privilege account the work runs as in user mode.
+	Account string `json:"account"`
+	// Work is the script work folder in user mode: outside the user's home, readable by Account.
+	Work string `json:"work"`
 	// Runtime is the container CLI, docker or podman, by name or path; empty means docker.
 	Runtime string `json:"runtime"`
 	// Image is the image the work runs in; it needs only a shell and the script's own tools.
 	Image string `json:"image"`
 	// Gate is a Linux adanext-exec that Ada mounts into the container; on Linux it defaults to exec.path.
 	Gate string `json:"gate"`
-	// Write mounts the work folder read-write; by default the work sees it read-only.
+	// Write lets the work change its work folder; by default it can only read it.
 	Write bool `json:"write"`
 }
 
@@ -59,10 +65,10 @@ func (s Settings) Validate() error {
 	case "", None:
 		return nil
 	case Container:
-	case "user":
-		return fmt.Errorf("isolation.mode user is not available yet; use none or container")
+	case User:
+		return s.validateUser()
 	default:
-		return fmt.Errorf("isolation.mode must be none or container")
+		return fmt.Errorf("isolation.mode must be none, container or user")
 	}
 	if s.Image == "" {
 		return fmt.Errorf("isolation.image is required with isolation.mode container")
@@ -76,8 +82,24 @@ func (s Settings) Validate() error {
 	return nil
 }
 
-// On reports whether work from outside the desktop runs in a container.
-func (s Settings) On() bool { return s.Mode == Container }
+// accountName keeps an account from reading as an option or a path on a command line.
+var accountName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,31}$`)
+
+func (s Settings) validateUser() error {
+	if !accountMode {
+		return fmt.Errorf("isolation.mode user is not available on %s yet; use none or container", runtime.GOOS)
+	}
+	if !accountName.MatchString(s.Account) {
+		return fmt.Errorf("isolation.account must name the low-privilege account for isolation.mode user")
+	}
+	if !filepath.IsAbs(s.Work) {
+		return fmt.Errorf("isolation.work must be an absolute path with isolation.mode user")
+	}
+	return nil
+}
+
+// On reports whether work from outside the desktop runs isolated.
+func (s Settings) On() bool { return s.Mode == Container || s.Mode == User }
 
 type localKey struct{}
 
@@ -98,14 +120,19 @@ var runtimeEnv = []string{
 
 // Run is the gate for one piece of work, each of whose calls starts a container of its own.
 type Run struct {
-	Gate    execgate.Gate
-	Env     []string
-	runtime string
-	state   string
-	mu      sync.Mutex
-	names   []string
-	stale   []string
-	done    []string
+	Gate execgate.Gate
+	Env  []string
+	// Work is the folder the work starts in, when the mode names its own.
+	Work string
+	// Interrupt, when set, asks the gate to stop its command's tree: killing what Ada started
+	// would leave the tree running where it belongs to another account.
+	Interrupt func(*os.Process) error
+	runtime   string
+	state     string
+	mu        sync.Mutex
+	names     []string
+	stale     []string
+	done      []string
 }
 
 // start names a new container call and gives it an empty audit folder of its own, so the work
@@ -133,6 +160,9 @@ func (r *Run) start() (string, string, error) {
 func (s Settings) Prepare(host execgate.Gate, work, state string, without []string) (*Run, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
+	}
+	if s.Mode != Container {
+		return nil, fmt.Errorf("isolation.mode %q has no container to prepare", s.Mode)
 	}
 	rt, err := lookRuntime(s.Runtime)
 	if err != nil {
@@ -246,6 +276,10 @@ const auditLimit = 1 << 20
 // Ada's own, where killing the runtime's CLI may leave its container running. It then appends each
 // call's audit lines to the kept audit folder under state and deletes the call's own folder.
 func (r *Run) Remove() error {
+	if r.runtime == "" {
+		// An account's run has no container, and its audit stays in the account's own folder.
+		return nil
+	}
 	r.mu.Lock()
 	names := slices.Clone(r.names)
 	r.mu.Unlock()

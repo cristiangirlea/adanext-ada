@@ -176,6 +176,11 @@ func TestDelegateRefusedFromOutsideWhenIsolated(t *testing.T) {
 	if _, err := d.Run(t.Context(), raw); err == nil || !strings.Contains(err.Error(), "isolation.mode is container") {
 		t.Fatalf("a chat or schedule delegation ran while isolated: %v", err)
 	}
+	account := d
+	account.Isolation = isolation.Settings{Mode: isolation.User, Account: "ada-work", Work: root}
+	if _, err := account.Run(t.Context(), raw); err == nil || !strings.Contains(err.Error(), "isolation.mode is user") {
+		t.Fatalf("a chat or schedule delegation ran while the account mode is on: %v", err)
+	}
 	d.Options.HRNPath = os.Args[0]
 	if got, err := d.Run(isolation.WithLocal(t.Context()), raw); err != nil || !strings.Contains(got, "succeeded-run") {
 		t.Fatalf("a local delegation = %q, %v", got, err)

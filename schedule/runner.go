@@ -211,11 +211,17 @@ func (t *outputTail) Write(p []byte) (int, error) {
 // so the gate stops the script and writes its audit line first.
 var gateGrace = 10 * time.Second
 
+// prepareAccount is replaced in tests, which have no second account to run as.
+var prepareAccount = isolation.Settings.PrepareAccount
+
+// stopGrace is how long a gate asked to stop has before Ada kills what it started.
+var stopGrace = 5 * time.Second
+
 func (r *Runner) script(ctx context.Context, j Job) (output, status string, err error) {
 	if r.Gate == nil {
 		return "", "", fmt.Errorf("script jobs run only through adanext-exec, and none is set up")
 	}
-	var work, state string
+	var work, state, data string
 	err = r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
 		for _, dir := range []string{"work", "gate-state"} {
 			if err := root.MkdirAll(dir, 0700); err != nil {
@@ -226,7 +232,11 @@ func (r *Runner) script(ctx context.Context, j Job) (output, status string, err 
 		if work, err = filepath.Abs(filepath.Join(root.Name(), "work")); err != nil {
 			return err
 		}
-		state, err = filepath.Abs(filepath.Join(root.Name(), "gate-state"))
+		if state, err = filepath.Abs(filepath.Join(root.Name(), "gate-state")); err != nil {
+			return err
+		}
+		// The schedule's files sit in Ada's data directory.
+		data, err = filepath.Abs(filepath.Dir(root.Name()))
 		return err
 	})
 	if err != nil {
@@ -238,8 +248,18 @@ func (r *Runner) script(ctx context.Context, j Job) (output, status string, err 
 		return "", "", err
 	}
 	// A script job always starts from a schedule, so it runs isolated whenever isolation is on.
+	var interrupt func(*os.Process) error
 	if r.Isolation != nil && r.Isolation.On() {
-		run, perr := r.Isolation.Prepare(*r.Gate, work, state, r.WithoutEnv)
+		var run *isolation.Run
+		var perr error
+		if r.Isolation.Mode == isolation.User {
+			// The account must reach none of Ada's data, so its work folder is the setting's own.
+			if run, perr = prepareAccount(*r.Isolation, *r.Gate, []string{data}, r.WithoutEnv); perr == nil {
+				work, interrupt = run.Work, run.Interrupt
+			}
+		} else {
+			run, perr = r.Isolation.Prepare(*r.Gate, work, state, r.WithoutEnv)
+		}
 		if perr != nil {
 			return "", "", perr
 		}
@@ -287,8 +307,19 @@ func (r *Runner) script(ctx context.Context, j Job) (output, status string, err 
 	case err = <-done:
 		kill()
 	case <-ctx.Done():
+		gone := false
+		if interrupt != nil && interrupt(cmd.Process) == nil {
+			// The gate stops a tree Ada cannot signal; killing first would leave it running.
+			select {
+			case <-done:
+				gone = true
+			case <-time.After(stopGrace):
+			}
+		}
 		kill()
-		<-done
+		if !gone {
+			<-done
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()

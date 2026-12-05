@@ -44,6 +44,12 @@ jobs:
           docker pull -q alpine:3.22
           echo "ADA_TEST_CONTAINER_IMAGE=alpine:3.22" >> "$GITHUB_ENV"
           echo "ADA_TEST_CONTAINER_GATE=$RUNNER_TEMP/gate/adanext-exec" >> "$GITHUB_ENV"
+      - name: set up the account isolation test
+        # A second account on a throwaway runner; the gate is the first build that reads a policy root owns.
+        if: matrix.os != 'windows-latest'
+        run: |
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/account-gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@f0a60681508232ff6a9c0295683d68fa831baa3f
+          sudo bash .github/scripts/account-isolation-setup.sh "$(id -un)" ada-test-work "$RUNNER_TEMP/account-gate/adanext-exec" >> "$GITHUB_ENV"
       - run: go vet ./...
       - run: go build ./...
       - run: go test -count=1 ./...

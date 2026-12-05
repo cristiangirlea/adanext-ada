@@ -129,7 +129,7 @@ func (t Delegate) Summary(raw json.RawMessage) (string, error) {
 func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) {
 	// hrn needs a model's network and its own agent programs, which an isolated run cannot have yet.
 	if t.Isolation.Isolated(ctx) {
-		return "", fmt.Errorf("delegation from a chat channel or a schedule is refused while isolation.mode is container")
+		return "", fmt.Errorf("delegation from a chat channel or a schedule is refused while isolation.mode is %s", t.Isolation.Mode)
 	}
 	task, err := t.task(raw)
 	if err != nil {

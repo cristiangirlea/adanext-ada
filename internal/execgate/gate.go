@@ -28,6 +28,8 @@ type Gate struct {
 	// Wrap, when set, starts the gate inside another program, such as a container runtime: it
 	// gets the gate's command line, with Path as the gate's path in there, and returns the one to run.
 	Wrap func(gate []string) ([]string, error) `json:"-"`
+	// PlainEnv leaves out the user's own gate folders, for a gate that runs as another account.
+	PlainEnv bool `json:"-"`
 }
 
 // Options say who asked, for the audit line, and how long the command may run.
@@ -96,7 +98,7 @@ func (g Gate) Check(ctx context.Context, env []string) error {
 	if err != nil {
 		return err
 	}
-	cmd.Env = withGateEnv(env)
+	cmd.Env = g.env(env)
 	cmd.Stdin = strings.NewReader(`{"version":"` + Protocol + `","args":["ada-gate-check"]}`)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -143,8 +145,15 @@ func (g Gate) Command(argv []string, env []string, opts Options) (*exec.Cmd, err
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = withGateEnv(env)
+	cmd.Env = g.env(env)
 	return cmd, nil
+}
+
+func (g Gate) env(env []string) []string {
+	if g.PlainEnv {
+		return env
+	}
+	return withGateEnv(env)
 }
 
 func withGateEnv(env []string) []string {

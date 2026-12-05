@@ -222,6 +222,9 @@ func (s Settings) validate() error {
 	if err := s.Isolation.Validate(); err != nil {
 		return err
 	}
+	if s.Isolation.Mode == isolation.User && s.Exec.Policy == "" {
+		return fmt.Errorf("exec.policy is required with isolation.mode user")
+	}
 	if s.ApprovalTimeout < 0 {
 		return fmt.Errorf("approvals.timeout cannot be negative")
 	}
