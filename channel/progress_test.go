@@ -46,6 +46,22 @@ func TestProgressMessagesCoalesce(t *testing.T) {
 	}
 }
 
+func TestProgressMessageCountsHiddenSteps(t *testing.T) {
+	for hidden, want := range map[int]string{1: "(1 earlier step not shown)\n", 2: "(2 earlier steps not shown)\n"} {
+		var sent []string
+		now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+		m := progressMessages{send: func(text string) { sent = append(sent, text) }, now: func() time.Time { return now }}
+		m.report(tool.Progress{Text: "hrn run first started", Start: true})
+		for i := range progressShown - 1 + hidden {
+			m.report(tool.Progress{Text: fmt.Sprintf("hrn shell: step %d", i)})
+		}
+		m.report(tool.Progress{Text: "hrn run first ended: ok", End: true})
+		if len(sent) != 2 || !strings.HasPrefix(sent[1], want) {
+			t.Errorf("%d hidden: messages = %q", hidden, sent)
+		}
+	}
+}
+
 func TestProgressMessageWriteErrorIsReported(t *testing.T) {
 	var status []string
 	h := &Host{Settings: Settings{Name: "echo"}, ledger: &ledger{writeErr: errors.New("disk full")}, service: &Service{Status: func(s string) { status = append(status, s) }}}

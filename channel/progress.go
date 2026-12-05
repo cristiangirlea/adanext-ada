@@ -63,7 +63,9 @@ func (m *progressMessages) flush(line string) {
 		return
 	}
 	text := strings.Join(m.pending, "\n")
-	if m.hidden > 0 {
+	if m.hidden == 1 {
+		text = "(1 earlier step not shown)\n" + text
+	} else if m.hidden > 1 {
 		text = fmt.Sprintf("(%d earlier steps not shown)\n%s", m.hidden, text)
 	}
 	m.send(text)
