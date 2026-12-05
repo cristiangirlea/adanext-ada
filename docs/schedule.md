@@ -34,7 +34,9 @@ Ada supplies the system variables listed in [Security](security.md#environment) 
 provider key variables. Only the local CLI can create scripts. A script runs
 with the OS permissions of the account running Ada, unless `isolation.mode` is
 `container`: then it runs in a container that sees only its work folder, read-only
-by default, with no network; see [Security](security.md#isolation).
+by default, with no network. With `isolation.mode` `user` it runs as a
+low-privilege account, with its working directory at `isolation.work`. See
+[Security](security.md#isolation).
 
 A run's status is `exit N` with the script's own exit code, `refused` when
 the policy refused it (the output names the rule), `timeout`, `canceled`, or

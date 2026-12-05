@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -289,5 +290,188 @@ func TestScriptContainerReportsAFailedCleanupWithAnError(t *testing.T) {
 	run, err := r.RunLocal(context.Background(), helperJob(t, r, *now, time.Minute, "exit", "0").ID)
 	if err != nil || run.Status != "error" || !strings.Contains(run.Output, "no such image") || !strings.Contains(run.Output, "the daemon is busy") {
 		t.Fatalf("%+v, %v", run, err)
+	}
+}
+
+// ADA_TEST_ACCOUNT names a low-privilege account this user may start the gate as through sudo, with
+// a gate and a policy only root can change and a work folder the account can read; CI sets them up.
+func TestScriptAsARealAccount(t *testing.T) {
+	name, gate, policy, work := os.Getenv("ADA_TEST_ACCOUNT"), os.Getenv("ADA_TEST_ACCOUNT_GATE"), os.Getenv("ADA_TEST_ACCOUNT_POLICY"), os.Getenv("ADA_TEST_ACCOUNT_WORK")
+	if name == "" || gate == "" || policy == "" || work == "" {
+		if os.Getenv("CI") != "" && runtime.GOOS != "windows" {
+			t.Fatal("ADA_TEST_ACCOUNT and its gate, policy and work folder are not set in CI")
+		}
+		t.Skip("ADA_TEST_ACCOUNT and its gate, policy and work folder are not set")
+	}
+	// The account must not reach the home; the test's own is a folder closed to everyone else.
+	t.Setenv("HOME", t.TempDir())
+	if err := os.Chmod(os.Getenv("HOME"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r, now := fixture(t)
+	r.Gate = &execgate.Gate{Path: gate, Policy: policy}
+	r.Isolation = &isolation.Settings{Mode: isolation.User, Account: name, Work: work}
+	var data string
+	if err := r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
+		data = filepath.Join(root.Name(), "ada-sentinel-data")
+		return root.WriteFile("ada-sentinel-data", []byte("Ada's own data"), 0644)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	script := func(timeout time.Duration, text string) Job {
+		j, err := r.Store.Add(Job{Kind: "script", Spec: "every 1m", Argv: []string{"sh", "-c", text}, Budget: Budget{Timeout: timeout}}, *now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	run, err := r.RunLocal(context.Background(), script(time.Minute, `set -e
+test "$(id -un)" = "`+name+`"
+test "$(pwd -P)" = "`+work+`"
+! cat "`+data+`" 2>/dev/null
+! touch written 2>/dev/null
+! sh -c 'echo "{\"version\":1}" > "`+policy+`"' 2>/dev/null
+! cp /bin/sh "`+gate+`" 2>/dev/null
+echo all-held`).ID)
+	if err != nil || run.Status != "exit 0" || !strings.Contains(run.Output, "all-held") {
+		t.Fatalf("isolation did not hold: %+v, %v", run, err)
+	}
+	run, err = r.RunLocal(context.Background(), script(time.Minute, "echo refuse-me").ID)
+	if err != nil || run.Status != "refused" || !strings.Contains(run.Output, "ada-test-refuse") {
+		t.Fatalf("refused as the account: %+v, %v", run, err)
+	}
+	left := func() string {
+		out, _ := exec.Command("ps", "-u", name, "-o", "args=").Output()
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line, "sleep 30") {
+				return line
+			}
+		}
+		return ""
+	}
+	run, err = r.RunLocal(context.Background(), script(2*time.Second, "sleep 301 & sleep 302").ID)
+	if err != nil || run.Status != "timeout" || left() != "" {
+		t.Fatalf("timeout: %+v, %v, left running: %q", run, err, left())
+	}
+	// Ada cannot signal the account's processes: a canceled job is stopped through the gate.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for left() == "" && ctx.Err() == nil {
+			time.Sleep(100 * time.Millisecond)
+		}
+		cancel()
+	}()
+	started := time.Now()
+	run, err = r.RunLocal(ctx, script(5*time.Minute, "sleep 303 & sleep 304").ID)
+	cancel()
+	if err != nil || run.Status != "canceled" || time.Since(started) > time.Minute {
+		t.Fatalf("cancel: %+v, %v after %v", run, err, time.Since(started))
+	}
+	for deadline := time.Now().Add(10 * time.Second); left() != ""; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("a canceled job left %q running as the account", left())
+		}
+	}
+	// A work folder the account can write is refused while isolation.write is off, and the reverse.
+	r.Isolation.Write = true
+	run, err = r.RunLocal(context.Background(), script(time.Minute, "true").ID)
+	if err != nil || run.Status != "error" || !strings.Contains(run.Output, "isolation.write is on") {
+		t.Fatalf("write on over a read-only work folder: %+v, %v", run, err)
+	}
+}
+
+// accountRunner stands in for a second account: the fake gate runs as the user, in a work folder
+// of the account's own, and interrupt is what Ada asks the gate with.
+func accountRunner(t *testing.T, mode string, interrupt func(*os.Process) error) (*Runner, *time.Time, string) {
+	t.Helper()
+	r, now := fixture(t)
+	r.Gate = gatetest.Install(t, mode)
+	work := t.TempDir()
+	r.Isolation = &isolation.Settings{Mode: isolation.User, Account: "ada-work", Work: work}
+	old, oldGrace := prepareAccount, stopGrace
+	prepareAccount = func(s isolation.Settings, gate execgate.Gate, private, without []string) (*isolation.Run, error) {
+		if s.Account != "ada-work" || len(private) != 1 || gate.Path != r.Gate.Path {
+			t.Errorf("prepared with %+v, %q, %+v", s, private, gate)
+		}
+		return &isolation.Run{Gate: gate, Env: os.Environ(), Work: work, Interrupt: interrupt}, nil
+	}
+	t.Cleanup(func() { prepareAccount, stopGrace = old, oldGrace })
+	return r, now, work
+}
+
+func TestScriptAsAnAccountStartsInItsOwnWorkFolder(t *testing.T) {
+	r, now, work := accountRunner(t, gatetest.Allow, nil)
+	run, err := r.RunLocal(context.Background(), helperJob(t, r, *now, time.Minute, "marker", "ran").ID)
+	if err != nil || run.Status != "exit 0" {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "ran")); err != nil {
+		t.Fatal("the script did not start in the account's work folder", err)
+	}
+	prepareAccount = func(isolation.Settings, execgate.Gate, []string, []string) (*isolation.Run, error) {
+		return nil, errors.New("the account can reach the home")
+	}
+	run, err = r.RunLocal(context.Background(), helperJob(t, r, *now, time.Minute, "marker", "again").ID)
+	if err != nil || run.Status != "error" || !strings.Contains(run.Output, "can reach the home") {
+		t.Fatalf("a refused account: %+v, %v", run, err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "again")); err == nil {
+		t.Fatal("the script ran though the account was refused")
+	}
+}
+
+// A canceled job is stopped by asking the gate first; Ada kills what it started only when the gate
+// does not end within the grace, or cannot be asked. The script's child writes its file two
+// seconds in, which shows whether the tree was still alive then.
+func TestCanceledAccountScriptAsksTheGateBeforeKilling(t *testing.T) {
+	for name, c := range map[string]struct {
+		interrupt func(*os.Process) error
+		grace     time.Duration
+		atLeast   time.Duration
+		child     bool
+	}{
+		"the gate ends when asked":           {func(p *os.Process) error { return p.Kill() }, time.Minute, 0, false},
+		"the tree lives on through a grace":  {func(*os.Process) error { return nil }, 20 * time.Second, 1500 * time.Millisecond, true},
+		"a gate that ignores it is killed":   {func(*os.Process) error { return nil }, 500 * time.Millisecond, 500 * time.Millisecond, false},
+		"a gate that cannot be asked is too": {func(*os.Process) error { return errors.New("no such process") }, time.Minute, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked := make(chan time.Time, 1)
+			r, now, _ := accountRunner(t, gatetest.Hang, func(p *os.Process) error {
+				asked <- time.Now()
+				return c.interrupt(p)
+			})
+			stopGrace = c.grace
+			child := filepath.Join(t.TempDir(), "child")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				for ctx.Err() == nil {
+					if _, err := os.Stat(child + ".ready"); err == nil {
+						cancel()
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}()
+			run, err := r.RunLocal(ctx, helperJob(t, r, *now, time.Minute, "parent", child).ID)
+			ended := time.Now()
+			if err != nil || run.Status != "canceled" {
+				t.Fatalf("%+v, %v", run, err)
+			}
+			select {
+			case at := <-asked:
+				if waited := ended.Sub(at); waited < c.atLeast || waited > 15*time.Second {
+					t.Fatalf("ended %v after asking the gate, want at least %v and well under the grace of %v", waited, c.atLeast, c.grace)
+				}
+			default:
+				t.Fatal("the gate was not asked to stop")
+			}
+			if !c.child {
+				time.Sleep(2500 * time.Millisecond)
+			}
+			if _, err := os.Stat(child); (err == nil) != c.child {
+				t.Fatalf("the script's child wrote its file: %v, want %v", err == nil, c.child)
+			}
+		})
 	}
 }

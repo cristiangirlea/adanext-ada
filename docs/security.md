@@ -66,8 +66,8 @@ yourself, such as a token for another tool, reach none of these programs.
 
 ## Isolation
 
-Scheduled script jobs can run isolated, and delegations from a chat channel or a schedule are
-then refused. The setting:
+Scheduled script jobs can run isolated, in a container or as a low-privilege account, and
+delegations from a chat channel or a schedule are then refused. The container setting:
 
 ```json
 "isolation": {
@@ -79,7 +79,7 @@ then refused. The setting:
 }
 ```
 
-`mode` is `none` (the default) or `container`. In container mode:
+`mode` is `none` (the default), `container` or `user`. In container mode:
 
 - **Script jobs** run in a fresh container of `image` (it needs a shell and the script's own
   tools, and must already be on the host: Ada never pulls one), started with `runtime` (`docker` or `podman`, by name or path). The container sees
@@ -105,13 +105,85 @@ then refused. The setting:
 Container mode needs a Linux host with a rootful Docker, or podman (Ada adds
 `--userns=keep-id`). The gate checks that its policy and audit folder belong to the user it
 runs as. A Linux host's bind mounts keep the user's ids; Docker Desktop's on Windows and macOS
-show every file as root's, so there the gate refuses and nothing runs. Windows gets its own
-isolation through a low-privilege account, in a later part of this work.
+show every file as root's, so there the gate refuses and nothing runs.
+
+### A low-privilege account
+
+On Linux and macOS, `user` mode runs script jobs as a second account that cannot reach your
+files. Windows gets the same in a later part of this work.
+
+```json
+"exec": { "path": "/usr/local/bin/adanext-exec", "policy": "/etc/adanext-exec/policy.json" },
+"isolation": {
+  "mode": "user",
+  "account": "ada-work",
+  "work": "/srv/ada-work",
+  "write": false
+}
+```
+
+- **The gate runs as the account.** Ada starts it with `sudo -n -H -u <account>`, so the policy
+  judges the script, and the gate's timeout stops the script's whole tree, as the user the
+  script runs as. Ada cannot signal that account's processes itself: a job it cancels is
+  stopped by asking the gate, and the gate's own timeout is the backstop.
+- **The script cannot change what judges it.** `exec.policy` is required, and it and the gate
+  must be root's, in folders only root can write, all the way up; Ada checks before every job
+  and names both by their real paths. `sudo` itself must be the system's: root's, setuid, in
+  folders only root can write. The gate must be a build that reads a policy root owns (after
+  v0.1.0).
+- **The work folder is `isolation.work`**, not `<data_dir>/schedule/work`: a folder outside
+  your home that the account can read. With `write` off the account must not be able to write
+  it or anything in it, including what an earlier job left there while `write` was on (Ada
+  reads the folder before each job, and refuses one of more than 20000 entries); with
+  `write` on it must be able to write the folder. The account must not be able to write any
+  folder above it either.
+- **The account must not reach your files.** Ada refuses to run a job when the account can
+  enter or list your home or Ada's data directory, or when it is in root's group. Keep it out
+  of every group that gives more than its own files: administrators, sudo users, a container
+  runtime's group.
+- Ada passes sudo only `PATH`, `LANG` and `LC_ALL`; sudo then sets the script's environment by
+  its own rules, which on most Linux systems replace `PATH` too. The gate keeps its audit in
+  the account's own state folder, not in Ada's data directory.
+
+You set it up once, as an administrator; Ada never creates accounts or changes sudo rules. On
+Linux, with `you` as the account running Ada:
+
+```sh
+sudo useradd --system --create-home ada-work
+sudo install -d -o root -g root -m 755 /etc/adanext-exec
+sudo install -o root -g root -m 755 "$(command -v adanext-exec)" /usr/local/bin/adanext-exec
+echo '{"version":1}' | sudo tee /etc/adanext-exec/policy.json >/dev/null
+sudo install -d -o you -g ada-work -m 750 /srv/ada-work
+echo 'you ALL=(ada-work) NOPASSWD: /usr/local/bin/adanext-exec' | sudo tee /etc/sudoers.d/ada-work >/dev/null
+sudo chmod 440 /etc/sudoers.d/ada-work && sudo visudo -c
+chmod 750 "$HOME"
+```
+
+On macOS create the account in System Settings (a standard user) or with `sysadminctl`, and
+use group `wheel` in place of `root`. The account gets no group of its own there, so make one
+for the work folder and use it in place of `ada-work` in the `install -d` line:
+
+```sh
+sudo dseditgroup -o create ada-work-files
+sudo dseditgroup -o edit -a ada-work -t user ada-work-files
+sudo install -d -o you -g ada-work-files -m 750 /srv/ada-work
+```
+
+Close your home with `chmod 700 ~`: every account there is in the `staff` group, which a home
+folder lets in by default. On either system the gate needs a folder only root can write; where
+`/usr/local/bin` belongs to your user, as a package manager may leave it, put the gate elsewhere,
+such as `/opt/adanext-exec/bin`. A job that fails with "a password is required" means the sudo
+rule does not name the gate's real path.
 
 ### What it does not cover yet
 
 - The gate's matching is textual: it stops plausible accidents, not a determined program. A
   script runs with the OS permissions of the account running Ada.
+- The account checks read permission bits, not access lists: an access-list entry that lets the
+  account into your home, or lets it write the gate or the policy, is not seen.
+- In user mode the script runs as the same account as the gate, so it can change that account's
+  audit lines, and Ada does not copy them into its data directory. The account keeps its network
+  access, and can read whatever the system lets every user read.
 - In container mode the script runs as the same user as the gate inside, so it can add, change or
   delete lines in its own call's audit folder. That folder is a writable folder on the host even
   with `write: false`, with no size limit, so a script can fill the disk that holds Ada's data
@@ -122,8 +194,8 @@ isolation through a low-privilege account, in a later part of this work.
 - Delegated hrn runs do not yet go through the gate; that waits for hrn to accept the gate per
   task (cristiangirlea/harness#1015).
 - Without isolation, a program still runs as the account running Ada and can read the files
-  that account can, including where a token is kept on disk. In container mode a script job
-  cannot; a low-privilege account and network limits for isolated work are still to come.
+  that account can, including where a token is kept on disk. In container or user mode a script
+  job cannot; the account on Windows and network limits for isolated work are still to come.
 - Ada's own git commands for learning (fixed arguments, repository hooks turned off) and the
   programs it keeps running (MCP servers, channel plugins) are started directly. They are
   programs Ada is configured to run, not commands a chat or a job writes.

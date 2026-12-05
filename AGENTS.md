@@ -22,7 +22,7 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | `schedule/` | Scheduled jobs. |
 | `learn/` | Learning proposals and decisions: profile facts, project knowledge, coding skills. |
 | `hrnexec/` | Runs hrn: delegated tasks, knowledge and skill evaluations. |
-| `isolation/` | Runs work from a chat or a schedule in a container, with the gate inside. |
+| `isolation/` | Runs work from a chat or a schedule in a container or as a low-privilege account, with the gate inside. |
 | `internal/` | The adanext-exec gate, process trees for plugins, terminal output, strict JSON objects. |
 | `docs/` | One page per area; README links them. |
 | `.claude/hooks/` | gofmt, push and hidden-character checks; their tests run in CI. |
