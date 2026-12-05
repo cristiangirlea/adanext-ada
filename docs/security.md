@@ -138,7 +138,8 @@ files. Windows gets the same in a later part of this work.
   `write` on it must be able to write the folder. The account must not be able to write any
   folder above it either.
 - **The account must not reach your files.** Ada refuses to run a job when the account can
-  enter or list your home or Ada's data directory, or when it is in root's group. Keep it out
+  enter or list your home or Ada's data directory, or when it is in root's group. Your home
+  is `$HOME` and, where it differs and is yours, the one the system records for your user. Keep it out
   of every group that gives more than its own files: administrators, sudo users, a container
   runtime's group.
 - Ada passes sudo only `PATH`, `LANG` and `LC_ALL`; sudo then sets the script's environment by

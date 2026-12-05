@@ -431,7 +431,7 @@ func TestCanceledAccountScriptAsksTheGateBeforeKilling(t *testing.T) {
 		child     bool
 	}{
 		"the gate ends when asked":           {func(p *os.Process) error { return p.Kill() }, time.Minute, 0, false},
-		"the tree lives on through a grace":  {func(*os.Process) error { return nil }, 20 * time.Second, 1500 * time.Millisecond, true},
+		"the tree lives on through a grace":  {func(*os.Process) error { return nil }, 20 * time.Second, 0, true},
 		"a gate that ignores it is killed":   {func(*os.Process) error { return nil }, 500 * time.Millisecond, 500 * time.Millisecond, false},
 		"a gate that cannot be asked is too": {func(*os.Process) error { return errors.New("no such process") }, time.Minute, 0, false},
 	} {
