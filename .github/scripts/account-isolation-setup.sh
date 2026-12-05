@@ -4,6 +4,8 @@
 # Usage: account-isolation-setup.sh OWNER ACCOUNT GATE_BINARY. Prints the test's variables as NAME=value.
 set -eu
 owner=$1 account=$2 gate=$3
+# Standard output carries the variables alone: what the tools below print goes to standard error.
+exec 3>&1 1>&2
 if [ "$(uname -s)" = Darwin ]; then
   sysadminctl -addUser "$account" -password "Aa1-$(openssl rand -hex 16)" >/dev/null 2>&1
 else
@@ -19,8 +21,8 @@ chown root:0 /opt/ada-test/etc/policy.json; chmod 644 /opt/ada-test/etc/policy.j
 install -d -o "$owner" -g "$group" -m 750 /opt/ada-test/work
 echo "$owner ALL=($account) NOPASSWD: /opt/ada-test/bin/adanext-exec" > /etc/sudoers.d/ada-test
 chmod 440 /etc/sudoers.d/ada-test
-visudo -c -q
-echo "ADA_TEST_ACCOUNT=$account"
-echo "ADA_TEST_ACCOUNT_GATE=/opt/ada-test/bin/adanext-exec"
-echo "ADA_TEST_ACCOUNT_POLICY=/opt/ada-test/etc/policy.json"
-echo "ADA_TEST_ACCOUNT_WORK=/opt/ada-test/work"
+visudo -c
+echo "ADA_TEST_ACCOUNT=$account" >&3
+echo "ADA_TEST_ACCOUNT_GATE=/opt/ada-test/bin/adanext-exec" >&3
+echo "ADA_TEST_ACCOUNT_POLICY=/opt/ada-test/etc/policy.json" >&3
+echo "ADA_TEST_ACCOUNT_WORK=/opt/ada-test/work" >&3
