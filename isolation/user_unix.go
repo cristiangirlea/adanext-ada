@@ -224,19 +224,6 @@ func fileOwner(path string) (uid, gid uint32, mode os.FileMode, err error) {
 	return st.Uid, st.Gid, fi.Mode(), nil
 }
 
-// parents lists path and every folder above it, from the root down.
-func parents(path string) []string {
-	var all []string
-	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
-		all = append(all, p)
-		if p == filepath.Dir(p) {
-			break
-		}
-	}
-	slices.Reverse(all)
-	return all
-}
-
 // rootOnlyPath refuses a path that anyone but root can change: the file, or any folder above it,
 // where a file of someone's own could be put at the same name.
 func rootOnlyPath(path string) error {
@@ -254,9 +241,6 @@ func rootOnlyPath(path string) error {
 	}
 	return nil
 }
-
-// workLimit caps how much of a work folder is read before a job; a larger one is refused.
-var workLimit = 20000
 
 // writesNothingIn refuses a work folder holding anything the account owns or can write.
 func (a account) writesNothingIn(work string) error {

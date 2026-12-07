@@ -33,6 +33,10 @@ const (
 	User      = "user"
 )
 
+// RunAsCommand is the argument that makes Ada's own program the launcher on Windows: it starts a
+// command as the low-privilege account.
+const RunAsCommand = "run-as"
+
 // Paths inside the container.
 const (
 	gatePath   = "/opt/adanext-exec/adanext-exec"
@@ -57,6 +61,8 @@ type Settings struct {
 	Gate string `json:"gate"`
 	// Write lets the work change its work folder; by default it can only read it.
 	Write bool `json:"write"`
+	// Launcher is the program that starts the gate as Account on Windows; empty means Ada itself.
+	Launcher string `json:"-"`
 }
 
 // Validate refuses a setting that cannot isolate anything, so a mistake never runs work unisolated.
@@ -97,6 +103,22 @@ func (s Settings) validateUser() error {
 	}
 	return nil
 }
+
+// parents lists path and every folder above it, from the root down.
+func parents(path string) []string {
+	var all []string
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		all = append(all, p)
+		if p == filepath.Dir(p) {
+			break
+		}
+	}
+	slices.Reverse(all)
+	return all
+}
+
+// workLimit caps how much of a work folder is read before a job; a larger one is refused.
+var workLimit = 20000
 
 // On reports whether work from outside the desktop runs isolated.
 func (s Settings) On() bool { return s.Mode == Container || s.Mode == User }

@@ -296,9 +296,12 @@ func TestScriptContainerReportsAFailedCleanupWithAnError(t *testing.T) {
 // ADA_TEST_ACCOUNT names a low-privilege account this user may start the gate as through sudo, with
 // a gate and a policy only root can change and a work folder the account can read; CI sets them up.
 func TestScriptAsARealAccount(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has its own test of a real account")
+	}
 	name, gate, policy, work := os.Getenv("ADA_TEST_ACCOUNT"), os.Getenv("ADA_TEST_ACCOUNT_GATE"), os.Getenv("ADA_TEST_ACCOUNT_POLICY"), os.Getenv("ADA_TEST_ACCOUNT_WORK")
 	if name == "" || gate == "" || policy == "" || work == "" {
-		if os.Getenv("CI") != "" && runtime.GOOS != "windows" {
+		if os.Getenv("CI") != "" {
 			t.Fatal("ADA_TEST_ACCOUNT and its gate, policy and work folder are not set in CI")
 		}
 		t.Skip("ADA_TEST_ACCOUNT and its gate, policy and work folder are not set")

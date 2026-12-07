@@ -140,6 +140,10 @@ func memoryCommand(command string, args []string, settings config.Settings, stor
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == isolation.RunAsCommand {
+		// Ada as the launcher: it starts the gate as the low-privilege account and is its exit code.
+		os.Exit(isolation.RunAs(os.Args[2:]))
+	}
 	if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -187,9 +191,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		_, err := fmt.Fprintln(out, "ada", ada.Version())
 		return err
 	}
-	const usage = "usage: ada chat | serve | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | version"
+	const usage = "usage: ada chat | serve | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | isolation | version"
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if args[0] == "isolation" {
+		return isolationCommand(args[1:], in, diagnostics)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
