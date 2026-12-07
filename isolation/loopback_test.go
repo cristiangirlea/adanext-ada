@@ -3,8 +3,10 @@ package isolation
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -225,6 +227,87 @@ func TestUserModeGateProxyThatNeverSaysItListensIsStopped(t *testing.T) {
 	noFolders(t, state)
 	if _, err := os.Stat(filepath.Join(state, "adanext-exec", "audit")); err != nil {
 		t.Fatalf("what the proxy wrote before it was stopped was not kept: %v", err)
+	}
+}
+
+// holdEnv makes this test binary stand in for an Ada that holds a job to its hosts until killed.
+const holdEnv = "ADA_TEST_HOLD_GATE_PROXY"
+
+// An Ada killed during a job takes the gate's proxy with it, so the port is free for the next
+// job: at once on Linux and Windows, elsewhere at the proxy's first write, as the docs say.
+func TestUserModeGateProxyEndsWithAda(t *testing.T) {
+	if spec := os.Getenv(holdEnv); spec != "" {
+		parts := strings.Split(spec, "\n")
+		if len(parts) != 5 {
+			t.Fatalf("%s: %q", holdEnv, spec)
+		}
+		port, _ := strconv.Atoi(parts[0])
+		if !accountMode {
+			t.Skip("isolation.mode user is not available here")
+		}
+		// Started twice under load (this stand-in, then the gate), so it has longer to listen.
+		gateReady = 30 * time.Second
+		s := Settings{Mode: User, Account: "ada-work", Work: parts[4], Egress: EgressGate, ProxyPort: port}
+		r := &Run{}
+		if err := r.HoldTo(s, execgate.Gate{Path: parts[1], Policy: parts[2]}, parts[3], nil, []string{"api.example.com"}); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println("holding")
+		time.Sleep(time.Minute)
+		return
+	}
+	port, state := freePort(t), t.TempDir()
+	gate := egressMode(t, "")
+	spec := strings.Join([]string{strconv.Itoa(port), gate.Path, gate.Policy, state, t.TempDir()}, "\n")
+	ada := exec.Command(os.Args[0], "-test.run=^TestUserModeGateProxyEndsWithAda$")
+	ada.Env = append(os.Environ(), holdEnv+"="+spec)
+	ada.Stderr = os.Stderr
+	out, err := ada.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ada.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ada.Process.Kill()
+		ada.Wait()
+	})
+	lines := bufio.NewReader(out)
+	if line, err := lines.ReadString('\n'); err != nil || strings.TrimSpace(line) != "holding" {
+		ada.Process.Kill()
+		rest, _ := io.ReadAll(lines)
+		t.Fatalf("the stand-in Ada did not start the proxy: %v\n%s%s", err, line, rest)
+	}
+	if got := ask(t, port, "other.example.com:443"); !strings.Contains(got, " 403 ") {
+		t.Fatalf("the gate's proxy did not answer: %q", got)
+	}
+	ada.Process.Kill()
+	ada.Wait()
+	free := func() bool {
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err == nil {
+			l.Close()
+		}
+		return err == nil
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		// Nothing ends it with Ada here: it holds the port until it writes to Ada's closed pipe.
+		time.Sleep(time.Second)
+		if free() {
+			t.Fatal("the gate's proxy ended with Ada, which the docs say it cannot here")
+		}
+		c, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(c, "CONNECT other.example.com:443 HTTP/1.1\r\nHost: other.example.com:443\r\n\r\n")
+		c.Close()
+	}
+	for deadline := time.Now().Add(10 * time.Second); !free(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the gate's proxy outlived the Ada that started it")
+		}
 	}
 }
 
