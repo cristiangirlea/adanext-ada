@@ -12,10 +12,15 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/isolation/isolationtest"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == isolation.RunAsCommand {
+		// The test binary as the launcher that starts the gate as the account on Windows.
+		os.Exit(isolation.RunAs(os.Args[2:]))
+	}
 	gatetest.Main()
 	isolationtest.Main()
 	os.Exit(m.Run())

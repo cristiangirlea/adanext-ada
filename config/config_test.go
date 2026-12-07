@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +46,7 @@ func TestLoadRefusesInvalidSettings(t *testing.T) {
 	}
 }
 
-// User mode needs an account, a work folder and a named policy, where the system has the mode at all.
+// User mode needs an account, a work folder and a named policy.
 func TestLoadUserIsolation(t *testing.T) {
 	abs, err := filepath.Abs("x")
 	if err != nil {
@@ -59,11 +58,9 @@ func TestLoadUserIsolation(t *testing.T) {
 		`{` + basic + `,"isolation":{"mode":"user"}}`: "isolation.account must name",
 		`{` + basic + `,` + user + `}`:                "exec.policy is required with isolation.mode user",
 	}
-	if runtime.GOOS == "windows" {
-		for settings := range cases {
-			cases[settings] = "isolation.mode user is not available on windows yet"
-		}
-	} else if s, err := Load(settingsFile(t, `{`+basic+`,`+user+`,"exec":{"policy":`+string(raw)+`}}`)); err != nil || s.Isolation.Account != "ada-work" || s.Isolation.Work != abs {
+	// The launcher is Ada's own program, never a setting.
+	cases[`{`+basic+`,"isolation":{"mode":"user","account":"ada-work","work":`+string(raw)+`,"launcher":`+string(raw)+`},"exec":{"policy":`+string(raw)+`}}`] = "unknown field"
+	if s, err := Load(settingsFile(t, `{`+basic+`,`+user+`,"exec":{"policy":`+string(raw)+`}}`)); err != nil || s.Isolation.Account != "ada-work" || s.Isolation.Work != abs {
 		t.Fatalf("Load = %+v, %v", s.Isolation, err)
 	}
 	for settings, want := range cases {

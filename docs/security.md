@@ -109,8 +109,9 @@ show every file as root's, so there the gate refuses and nothing runs.
 
 ### A low-privilege account
 
-On Linux and macOS, `user` mode runs script jobs as a second account that cannot reach your
-files. Windows gets the same in a later part of this work.
+`user` mode runs script jobs as a second account that cannot reach your files. On Linux and
+macOS Ada starts the gate as that account through `sudo`, as described first; Windows has its
+own part below.
 
 ```json
 "exec": { "path": "/usr/local/bin/adanext-exec", "policy": "/etc/adanext-exec/policy.json" },
@@ -176,12 +177,78 @@ folder lets in by default. On either system the gate needs a folder only root ca
 such as `/opt/adanext-exec/bin`. A job that fails with "a password is required" means the sudo
 rule does not name the gate's real path.
 
+#### On Windows
+
+```json
+"exec": { "path": "C:\\ProgramData\\adanext-exec\\adanext-exec.exe", "policy": "C:\\ProgramData\\adanext-exec\\policy.json" },
+"isolation": { "mode": "user", "account": "ada-work", "work": "C:\\ada-work", "write": false }
+```
+
+- **The gate runs as the account.** Ada's own program is the launcher: `ada run-as` starts the
+  gate as the local account with the account's password, in a job that ends the script's whole
+  tree when the launcher ends. So the policy judges the script and the gate's timeout stops its
+  tree as the account, and a job Ada cancels ends with the launcher. The script gets the
+  account's own profile and environment, nothing of yours, and a desktop of its own on a
+  window station away from yours, so it cannot see your screen or clipboard or type into your
+  windows. Jobs of one logon session share that station.
+- **The password is kept once, by you.** `ada isolation password ada-work` reads it from
+  standard input (not shown at a terminal, never an argument) and keeps it in your user's
+  Windows credential store; `ada isolation forget ada-work` removes it. Ada reads it for each
+  job and never prints it or passes it on a command line.
+- **Ada asks Windows what the account may do.** Before every job it logs the account on and
+  checks, with the account's own rights and groups, that it can change none of the gate, the
+  policy and Ada's own program (the file, the folder it is in, and every folder above), that
+  it can run the gate and read the policy and the work folder, and that it has no right at all
+  on your profile folder or Ada's data directory. With `write` off it must not be able to
+  change the work folder or anything in it (at most 20000 entries; a link or junction in it
+  is not followed, so what it leads to is outside the check); with `write` on it must be
+  able to add files there; either way it must not be able to rename or empty a folder above
+  it. An account that is yours, or in Administrators or Backup Operators, or that holds a
+  privilege a standard account does not (backup, restore, take ownership, debug and the
+  like), or whose logon Windows filters because an elevation would give it more, is refused.
+  Every path is first resolved to where it finally leads, through links and junctions: that
+  place is what Ada checks, folder by folder, and what runs. A volume mounted at a folder needs
+  a drive letter. For your profile and Ada's data directory the path as it is named is checked
+  too: the account must not be able to change a folder or a junction on it.
+- `exec.policy` is required, as on the other systems, and the gate keeps its audit in the
+  account's own profile.
+
+You set it up once, in an administrator's PowerShell; Ada never creates accounts or changes
+access lists:
+
+```powershell
+New-LocalUser -Name ada-work -Password (Read-Host -AsSecureString 'Password') -AccountNeverExpires -PasswordNeverExpires
+Add-LocalGroupMember -Group Users -Member ada-work
+New-Item -ItemType Directory C:\ProgramData\adanext-exec, C:\ada-work
+Copy-Item (Get-Command adanext-exec).Source C:\ProgramData\adanext-exec\adanext-exec.exe
+'{"version":1}' | Set-Content -Encoding ascii C:\ProgramData\adanext-exec\policy.json
+icacls C:\ProgramData\adanext-exec /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'
+icacls C:\ada-work /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' 'you:(OI)(CI)M' 'ada-work:(OI)(CI)RX'
+```
+
+Then, as yourself, run `ada isolation password ada-work` and type the same password. The
+`/inheritance:r` matters: a folder made under `C:\ProgramData` otherwise lets every user add
+files to it, and Ada refuses a gate in such a folder. For `write` on, give the account
+`(OI)(CI)M` on the work folder in place of `RX`.
+
 ### What it does not cover yet
 
 - The gate's matching is textual: it stops plausible accidents, not a determined program. A
   script runs with the OS permissions of the account running Ada.
-- The account checks read permission bits, not access lists: an access-list entry that lets the
-  account into your home, or lets it write the gate or the policy, is not seen.
+- On Linux and macOS the account checks read permission bits, not access lists: an access-list
+  entry that lets the account into your home, or lets it write the gate or the policy, is not
+  seen.
+- On Windows any program running as you can read the account's password from your credential
+  store, as it can read your other files. Ada checks your profile folder and its data
+  directory themselves, not every file inside: Windows lets an account pass through a folder it
+  cannot list, so a file in there whose own access list names the account or everyone stays
+  reachable. Integrity labels are not read.
+- On Windows the job that ends a script's tree holds what the script starts itself. A program
+  it has Windows start for it, through the task scheduler or the management service, is not
+  in the job and outlives a timeout or a cancel, still as the account.
+- On Windows a job's command, together with the gate's own arguments, can be at most 1023
+  characters: that is what Windows starts as another account. A longer one is refused; put the
+  work in a script file and run that.
 - In user mode the script runs as the same account as the gate, so it can change that account's
   audit lines, and Ada does not copy them into its data directory. The account keeps its network
   access, and can read whatever the system lets every user read.
@@ -196,7 +263,7 @@ rule does not name the gate's real path.
   task (cristiangirlea/harness#1015).
 - Without isolation, a program still runs as the account running Ada and can read the files
   that account can, including where a token is kept on disk. In container or user mode a script
-  job cannot; the account on Windows and network limits for isolated work are still to come.
+  job cannot; network limits for isolated work are still to come.
 - Ada's own git commands for learning (fixed arguments, repository hooks turned off) and the
   programs it keeps running (MCP servers, channel plugins) are started directly. They are
   programs Ada is configured to run, not commands a chat or a job writes.

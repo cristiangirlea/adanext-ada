@@ -50,6 +50,15 @@ jobs:
         run: |
           CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/account-gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@f0a60681508232ff6a9c0295683d68fa831baa3f
           sudo bash .github/scripts/account-isolation-setup.sh "$(id -un)" ada-test-work "$RUNNER_TEMP/account-gate/adanext-exec" >> "$GITHUB_ENV"
+      - name: set up the account isolation test on Windows
+        # A standard local account on a throwaway runner; its password goes to the runner user's credential store.
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $env:GOBIN = "$env:RUNNER_TEMP\account-gate"
+          go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@f0a60681508232ff6a9c0295683d68fa831baa3f
+          if ($LASTEXITCODE) { exit 1 }
+          ./.github/scripts/account-isolation-setup.ps1 ada-test-work "$env:RUNNER_TEMP\account-gate\adanext-exec.exe"
       - run: go vet ./...
       - run: go build ./...
       - run: go test -count=1 ./...

@@ -13,7 +13,7 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | Path | Holds |
 |---|---|
 | `doc.go` | The root package: its comment and `Version`. |
-| `cmd/ada/` | The `ada` command: chat, serve, schedule, channels, pair, unpair, profile, learn, sessions, approvals, search, version. |
+| `cmd/ada/` | The `ada` command: chat, serve, schedule, channels, pair, unpair, profile, learn, sessions, approvals, search, isolation, version. |
 | `config/` | Settings loading; builds the provider, tools, memory store and loop. |
 | `loop/`, `provider/`, `tool/` | The conversation loop, the model adapters and the tools it can call. |
 | `memory/` | Sessions, profile facts, pairing links, local search and the data-directory locks. |
