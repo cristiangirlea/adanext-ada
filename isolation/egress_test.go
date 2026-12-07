@@ -190,13 +190,14 @@ func TestEgressNoticesAProxyThatExitedAtOnce(t *testing.T) {
 	dir, state := t.TempDir(), t.TempDir()
 	s := egressSettings(t, dir)
 	isolationtest.FailStep(t, s.Runtime, "exited")
-	start := time.Now()
 	_, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, []string{"api.example.com"})
 	if err == nil || !strings.Contains(err.Error(), "its container exited") {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Fatalf("an exited proxy was noticed after %s", d)
+	// Noticed on the first look, not by polling until the wait runs out. Counted in calls, not
+	// time: each call of the fake runtime starts the test binary, slow under the race detector.
+	if logs, states := isolationtest.Calls(t, s.Runtime, "logs"), isolationtest.Calls(t, s.Runtime, "inspect"); len(logs) != 1 || len(states) != 1 {
+		t.Fatalf("polled the proxy %d times and its state %d times", len(logs), len(states))
 	}
 }
 
