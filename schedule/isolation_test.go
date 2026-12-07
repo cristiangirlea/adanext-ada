@@ -440,7 +440,8 @@ func accountEgress(t *testing.T, r *Runner, now time.Time, name string) {
 	defer func() { *r.Isolation = old }()
 	// Traced, so a failed check names its line. A probe that must fail is written "probe && exit 1".
 	// localhost is refused either way: a static gate may find no address for it at all (502).
-	// pf drops what it blocks, and macOS nc times out a connect only with -G.
+	// pf drops what it blocks, and macOS nc times out a connect only with -G. The probe that must
+	// reach the proxy shows the options work, so a failing probe means a blocked one.
 	script := `set -ex
 test "$HTTPS_PROXY" = http://127.0.0.1:PORT
 connect=; [ "$(uname)" = Darwin ] && connect='-G 3'
@@ -448,6 +449,7 @@ ask() { printf 'CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n' "$1" "$1" | nc 
 ask other.example.invalid | grep -q ' 403 '
 ask localhost | grep -qE ' (403|502) '
 probe() { nc -z $connect -w 3 "$@"; }
+probe 127.0.0.1 PORT
 probe 127.0.0.1 SERVICE && exit 1
 probe OUTSIDE SERVICE && exit 1
 probe ::1 SERVICE && exit 1
