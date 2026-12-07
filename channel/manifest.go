@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cristiangirlea/adanext-ada/internal/childenv"
+	"github.com/cristiangirlea/adanext-ada/internal/egress"
 	"github.com/cristiangirlea/adanext-ada/memory"
 )
 
@@ -77,6 +78,12 @@ func (s Settings) Manifest() (Manifest, error) {
 	// A name other programs receive would hand them this plugin's token as well.
 	if m.SecretEnv != "" && childenv.Reserved(m.SecretEnv) {
 		return m, fmt.Errorf("secret_env in channel.json names a variable Ada passes to other programs")
+	}
+	// The hosts are what a network limit would let the plugin reach: one that matches too much is refused now.
+	for _, h := range m.Hosts {
+		if err := egress.Check(h); err != nil {
+			return m, fmt.Errorf("hosts in channel.json: %w", err)
+		}
 	}
 	return m, nil
 }

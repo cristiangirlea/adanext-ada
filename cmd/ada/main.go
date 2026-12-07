@@ -19,6 +19,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/config"
+	"github.com/cristiangirlea/adanext-ada/internal/egress"
 	"github.com/cristiangirlea/adanext-ada/internal/terminal"
 	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -143,6 +144,16 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == isolation.RunAsCommand {
 		// Ada as the launcher: it starts the gate as the low-privilege account and is its exit code.
 		os.Exit(isolation.RunAs(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == isolation.EgressProxyCommand {
+		// Ada as the allowlist proxy in a job's egress container, until the container is stopped.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := egress.Main(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		return
 	}
 	if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)

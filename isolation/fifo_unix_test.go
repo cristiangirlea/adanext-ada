@@ -24,7 +24,7 @@ func TestRemoveSkipsAFIFOInTheAudit(t *testing.T) {
 	if err := os.WriteFile(rt, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil)
+	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestRemoveKeepsTheRestAfterAnUnreadableFile(t *testing.T) {
 	if err := os.WriteFile(rt, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil)
+	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

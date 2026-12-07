@@ -37,6 +37,10 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 		flags.BoolVar(&script, "script", false, "execute argv after --")
 		flags.StringVar(&to, "to", "", "destination channel:chat")
 		flags.DurationVar(&job.Budget.Timeout, "timeout", 10*time.Minute, "job timeout")
+		flags.Func("host", "a host a script job may reach over HTTPS when isolated (repeat)", func(h string) error {
+			job.Hosts = append(job.Hosts, h)
+			return nil
+		})
 	case "runs":
 		flags.IntVar(&n, "n", 20, "maximum number of runs")
 	case "list", "remove", "enable", "disable", "run":
@@ -94,7 +98,11 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 			return err
 		}
 		for _, j := range jobs {
-			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\tenabled=%t\n", j.ID, terminalField(j.Name), j.Kind, terminalField(j.Spec), terminalField(j.Target.String()), j.Enabled); err != nil {
+			var hosts string
+			if len(j.Hosts) > 0 {
+				hosts = "\thosts=" + terminalField(strings.Join(j.Hosts, ","))
+			}
+			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\tenabled=%t%s\n", j.ID, terminalField(j.Name), j.Kind, terminalField(j.Spec), terminalField(j.Target.String()), j.Enabled, hosts); err != nil {
 				return err
 			}
 		}

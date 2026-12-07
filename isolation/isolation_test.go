@@ -16,7 +16,8 @@ import (
 
 func TestValidate(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "adanext-exec")
-	ok := []Settings{{}, {Mode: None}, {Mode: Container, Image: "alpine", Gate: gate}}
+	ok := []Settings{{}, {Mode: None}, {Mode: Container, Image: "alpine", Gate: gate},
+		{Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda}, {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda, Proxy: gate}}
 	user := map[string]Settings{"not available on " + runtime.GOOS: {Mode: User, Account: "ada-work", Work: gate}}
 	if accountMode {
 		ok = append(ok, Settings{Mode: User, Account: "ada-work", Work: gate})
@@ -42,6 +43,9 @@ func TestValidate(t *testing.T) {
 		"isolation.image":         {Mode: Container, Gate: gate},
 		"absolute path":           {Mode: Container, Image: "alpine", Gate: "adanext-exec"},
 		"must be none, contain":   {Mode: "Container"},
+		"isolation.egress must":   {Mode: Container, Image: "alpine", Gate: gate, Egress: "gate"},
+		"isolation.proxy must":    {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda, Proxy: "ada"},
+		"container only":          {Mode: User, Account: "ada-work", Work: gate, Egress: EgressAda},
 	} {
 		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%+v: %v", s, err)
@@ -67,11 +71,11 @@ func TestIsolated(t *testing.T) {
 func TestPrepareRefusals(t *testing.T) {
 	dir := t.TempDir()
 	s := Settings{Mode: Container, Image: "alpine", Runtime: filepath.Join(dir, "no-runtime"), Gate: filepath.Join(dir, "gate")}
-	if _, err := s.Prepare(execgate.Gate{}, dir, dir, nil); err == nil || !strings.Contains(err.Error(), "isolation.runtime") {
+	if _, err := s.Prepare(execgate.Gate{}, dir, dir, nil, nil); err == nil || !strings.Contains(err.Error(), "isolation.runtime") {
 		t.Fatal(err)
 	}
 	for _, s := range []Settings{{Mode: "vm"}, {Mode: User, Account: "ada-work", Work: dir}} {
-		if _, err := s.Prepare(execgate.Gate{}, dir, dir, nil); err == nil {
+		if _, err := s.Prepare(execgate.Gate{}, dir, dir, nil, nil); err == nil {
 			t.Fatalf("prepared a container for mode %q", s.Mode)
 		}
 	}
@@ -91,7 +95,7 @@ func TestPrepareKeepsTheUserIDsUnderPodman(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}
-		r, err := s.Prepare(execgate.Gate{}, dir, dir, nil)
+		r, err := s.Prepare(execgate.Gate{}, dir, dir, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +129,7 @@ func TestRemoveKeepsTheAuditAndReportsFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}
-	r, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil)
+	r, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +190,7 @@ func TestRemoveKeepsTheAuditAndReportsFailures(t *testing.T) {
 	if err := os.Remove(rt + ".rm-fails"); err != nil {
 		t.Fatal(err)
 	}
-	r, err = s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil)
+	r, err = s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +225,7 @@ func TestRemoveKeepsTheAuditAndReportsFailures(t *testing.T) {
 func TestRemoveListsOnlyPartOfACrowdedAudit(t *testing.T) {
 	dir, state := t.TempDir(), t.TempDir()
 	rt := isolationtest.Install(t)
-	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil)
+	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,15 +257,15 @@ func TestPrepareRefusesWhatItCannotMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}
-	if _, err := s.Prepare(execgate.Gate{Policy: "policy.json"}, dir, dir, nil); err == nil || !strings.Contains(err.Error(), "exec.policy must be an absolute path") {
+	if _, err := s.Prepare(execgate.Gate{Policy: "policy.json"}, dir, dir, nil, nil); err == nil || !strings.Contains(err.Error(), "exec.policy must be an absolute path") {
 		t.Fatal(err)
 	}
-	if _, err := s.Prepare(execgate.Gate{}, filepath.Join(dir, "a,readonly=false"), dir, nil); err == nil || !strings.Contains(err.Error(), "comma") {
+	if _, err := s.Prepare(execgate.Gate{}, filepath.Join(dir, "a,readonly=false"), dir, nil, nil); err == nil || !strings.Contains(err.Error(), "comma") {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "linux" {
 		s.Gate = ""
-		if _, err := s.Prepare(execgate.Gate{Path: filepath.Join(dir, "missing")}, dir, dir, nil); err == nil || !strings.Contains(err.Error(), "exec.path") {
+		if _, err := s.Prepare(execgate.Gate{Path: filepath.Join(dir, "missing")}, dir, dir, nil, nil); err == nil || !strings.Contains(err.Error(), "exec.path") {
 			t.Fatal(err)
 		}
 	}
@@ -280,7 +284,7 @@ func TestRemoveReportsAnAuditFolderItCannotDelete(t *testing.T) {
 	if err := os.WriteFile(rt, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil)
+	r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +340,7 @@ func TestALeftoverCallIsRemovedAndMergedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	for round := range 2 {
-		r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil)
+		r, err := Settings{Mode: Container, Image: "alpine", Runtime: rt, Gate: filepath.Join(dir, "gate")}.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

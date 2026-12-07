@@ -44,6 +44,9 @@ jobs:
           docker pull -q alpine:3.22
           echo "ADA_TEST_CONTAINER_IMAGE=alpine:3.22" >> "$GITHUB_ENV"
           echo "ADA_TEST_CONTAINER_GATE=$RUNNER_TEMP/gate/adanext-exec" >> "$GITHUB_ENV"
+          # Ada's own egress proxy runs in a container of its own, so it must need no C library.
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/ada-linux" ./cmd/ada
+          echo "ADA_TEST_CONTAINER_PROXY=$RUNNER_TEMP/ada-linux" >> "$GITHUB_ENV"
       - name: set up the account isolation test
         # A second account on a throwaway runner; the gate is the first build that reads a policy root owns.
         if: matrix.os != 'windows-latest'
