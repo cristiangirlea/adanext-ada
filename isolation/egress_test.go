@@ -34,39 +34,57 @@ func markers(t *testing.T, state string) []string {
 func TestEgressThatFailsToStartLeavesNothing(t *testing.T) {
 	defer func(d time.Duration) { proxyReady = d }(proxyReady)
 	proxyReady = 300 * time.Millisecond
-	for _, step := range isolationtest.EgressSteps {
-		t.Run(step, func(t *testing.T) {
-			dir, state := t.TempDir(), t.TempDir()
-			s := egressSettings(t, dir)
-			isolationtest.FailStep(t, s.Runtime, step)
-			if _, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, []string{"api.example.com"}); err == nil {
-				t.Fatal("prepared work whose way out did not start")
-			}
-			if step == "version" || step == "old engine" {
-				// Refused before anything is made.
-				if n, rm, m := isolationtest.Calls(t, s.Runtime, "network"), isolationtest.Calls(t, s.Runtime, "rm"), markers(t, state); len(n)+len(rm)+len(m) != 0 {
-					t.Fatalf("made or removed %q %q, markers %q", n, rm, m)
-				}
-				return
-			}
-			// What was made is removed, and the marker with it, so the next job finds nothing.
-			var removed []string
-			for _, call := range isolationtest.Calls(t, s.Runtime, "network") {
-				if call[0] == "rm" {
-					removed = append(removed, call[1])
-				}
-			}
-			if len(removed) != 2 || !strings.HasPrefix(removed[0], "ada-in-") || !strings.HasPrefix(removed[1], "ada-out-") {
-				t.Fatalf("networks removed: %q", removed)
-			}
-			rm := isolationtest.Calls(t, s.Runtime, "rm")
-			if len(rm) != 1 || !slices.Contains(rm[0], "ada-proxy-"+strings.TrimPrefix(removed[0], "ada-in-")) {
-				t.Fatalf("proxy removed: %q", rm)
-			}
-			if m := markers(t, state); len(m) != 0 {
-				t.Fatalf("markers left: %q", m)
-			}
-		})
+	for _, egress := range []string{EgressAda, EgressGate} {
+		for _, step := range isolationtest.EgressSteps {
+			t.Run(egress+"/"+step, func(t *testing.T) { failedStart(t, egress, step) })
+		}
+	}
+}
+
+// failedStart makes one step of starting egress's proxy fail and checks nothing is left.
+func failedStart(t *testing.T, egress, step string) {
+	dir, state := t.TempDir(), t.TempDir()
+	s := egressSettings(t, dir)
+	if egress == EgressGate {
+		s.Egress, s.Proxy = EgressGate, ""
+	}
+	isolationtest.FailStep(t, s.Runtime, step)
+	if _, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, []string{"api.example.com"}); err == nil {
+		t.Fatal("prepared work whose way out did not start")
+	}
+	if step == "version" || step == "old engine" {
+		// Refused before anything is made.
+		if n, rm, m := isolationtest.Calls(t, s.Runtime, "network"), isolationtest.Calls(t, s.Runtime, "rm"), markers(t, state); len(n)+len(rm)+len(m) != 0 {
+			t.Fatalf("made or removed %q %q, markers %q", n, rm, m)
+		}
+		return
+	}
+	// What was made is removed, and the marker with it, so the next job finds nothing.
+	var removed []string
+	for _, call := range isolationtest.Calls(t, s.Runtime, "network") {
+		if call[0] == "rm" {
+			removed = append(removed, call[1])
+		}
+	}
+	if len(removed) != 2 || !strings.HasPrefix(removed[0], "ada-in-") || !strings.HasPrefix(removed[1], "ada-out-") {
+		t.Fatalf("networks removed: %q", removed)
+	}
+	rm := isolationtest.Calls(t, s.Runtime, "rm")
+	if len(rm) != 1 || !slices.Contains(rm[0], "ada-proxy-"+strings.TrimPrefix(removed[0], "ada-in-")) {
+		t.Fatalf("proxy removed: %q", rm)
+	}
+	if m := markers(t, state); len(m) != 0 {
+		t.Fatalf("markers left: %q", m)
+	}
+	// The gate's proxy folder goes with it, and what the proxy wrote is kept at once.
+	if left, _ := filepath.Glob(filepath.Join(state, "*proxy*")); len(left) != 0 {
+		t.Fatalf("left %q", left)
+	}
+	if wrote := slices.Contains([]string{"network connect", "logs", "not ready", "exited"}, step); egress == EgressGate && wrote {
+		kept, err := os.ReadFile(filepath.Join(state, "adanext-exec", "audit", "2026-01-01.jsonl"))
+		if err != nil || !strings.Contains(string(kept), `"outcome":"listening"`) {
+			t.Fatalf("the proxy's audit was not kept: %q, %v", kept, err)
+		}
 	}
 }
 
@@ -190,14 +208,115 @@ func TestEgressNoticesAProxyThatExitedAtOnce(t *testing.T) {
 	dir, state := t.TempDir(), t.TempDir()
 	s := egressSettings(t, dir)
 	isolationtest.FailStep(t, s.Runtime, "exited")
+	// What an older gate says before it ends, which the first read of its log may miss.
+	isolationtest.ProxyLog(t, s.Runtime, `adanext-exec: unknown command "egress"`+"\n")
 	_, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, []string{"api.example.com"})
-	if err == nil || !strings.Contains(err.Error(), "its container exited") {
+	if err == nil || !strings.Contains(err.Error(), "its container exited") || !strings.Contains(err.Error(), `unknown command "egress"`) {
 		t.Fatal(err)
 	}
-	// Noticed on the first look, not by polling until the wait runs out. Counted in calls, not
-	// time: each call of the fake runtime starts the test binary, slow under the race detector.
-	if logs, states := isolationtest.Calls(t, s.Runtime, "logs"), isolationtest.Calls(t, s.Runtime, "inspect"); len(logs) != 1 || len(states) != 1 {
-		t.Fatalf("polled the proxy %d times and its state %d times", len(logs), len(states))
+	// Noticed on the first look, not by polling until the wait runs out: its log is read once
+	// more for its last words. Counted in calls, not time: each call of the fake runtime starts
+	// the test binary, slow under the race detector.
+	if logs, states := isolationtest.Calls(t, s.Runtime, "logs"), isolationtest.Calls(t, s.Runtime, "inspect"); len(logs) != 2 || len(states) != 1 {
+		t.Fatalf("read the proxy's log %d times and its state %d times", len(logs), len(states))
+	}
+}
+
+func TestTheGateProxyAuditWaitsWhileTheProxyMayRun(t *testing.T) {
+	dir, state := t.TempDir(), t.TempDir()
+	s := egressSettings(t, dir)
+	s.Egress, s.Proxy = EgressGate, ""
+	r, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, []string{"api.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folders, _ := filepath.Glob(filepath.Join(state, "ada-proxy-*"))
+	if len(folders) != 1 {
+		t.Fatalf("proxy folders %q", folders)
+	}
+	kept := filepath.Join(state, "adanext-exec", "audit", "2026-01-01.jsonl")
+	// A proxy that could not be removed may still be writing: its folder is left as it is.
+	isolationtest.FailProxyRemove(t, s.Runtime)
+	if err := r.Remove(); err == nil || !strings.Contains(err.Error(), "tried again with the next job") {
+		t.Fatalf("a failed removal was not reported: %v", err)
+	}
+	if _, err := os.Stat(folders[0]); err != nil {
+		t.Fatalf("the folder of a proxy still there went: %v", err)
+	}
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("kept while the proxy may run: %v", err)
+	}
+	// The next job removes the proxy and keeps its lines, once.
+	isolationtest.AllowProxyRemove(t, s.Runtime)
+	r, err = s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(kept)
+	if err != nil || strings.Count(string(data), `"outcome":"listening"`) != 1 {
+		t.Fatalf("kept %q, %v; want the line once", data, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(state, "*proxy*")); len(left) != 0 {
+		t.Fatalf("left %q", left)
+	}
+}
+
+func TestTheGateProxyAuditCutIsReported(t *testing.T) {
+	dir, state := t.TempDir(), t.TempDir()
+	s := egressSettings(t, dir)
+	s.Egress, s.Proxy = EgressGate, ""
+	r, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, []string{"api.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folders, _ := filepath.Glob(filepath.Join(state, "ada-proxy-*"))
+	if len(folders) != 1 {
+		t.Fatalf("proxy folders %q", folders)
+	}
+	// A job that floods the proxy with refused connections pushes later lines past the cap.
+	flood := strings.Repeat(`{"kind":"connection","outcome":"refused"}`+"\n", auditLimit/40+10)
+	if err := os.WriteFile(filepath.Join(folders[0], "adanext-exec", "audit", "2026-01-02.jsonl"), []byte(flood), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Remove(); err == nil || !strings.Contains(err.Error(), "the gate's audit of "+filepath.Base(folders[0])+" was cut at") {
+		t.Fatalf("the cut was not reported: %v", err)
+	}
+}
+
+func TestTheGateProxyAuditOfAnUnfinishedRunIsKept(t *testing.T) {
+	dir, state := t.TempDir(), t.TempDir()
+	id := "0123456789abcdef"
+	if err := os.WriteFile(filepath.Join(state, egressMarker+id), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	audit := filepath.Join(state, "ada-proxy-"+id, "adanext-exec", "audit")
+	if err := os.MkdirAll(audit, 0700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"kind":"connection","outcome":"opened"}` + "\n"
+	if err := os.WriteFile(filepath.Join(audit, "2026-01-02.jsonl"), []byte(line), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := egressSettings(t, dir)
+	r, err := s.Prepare(execgate.Gate{Policy: filepath.Join(dir, "policy.json")}, dir, state, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(filepath.Join(state, "adanext-exec", "audit", "2026-01-02.jsonl"))
+	if err != nil || string(kept) != line {
+		t.Fatalf("kept %q, %v", kept, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(state, "*proxy*")); len(left) != 0 {
+		t.Fatalf("left %q", left)
+	}
+	if m := markers(t, state); len(m) != 0 {
+		t.Fatalf("markers left: %q", m)
 	}
 }
 

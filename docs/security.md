@@ -81,6 +81,9 @@ delegations from a chat channel or a schedule are then refused. The container se
 }
 ```
 
+`egress` is empty (no network), `ada` (Ada's own proxy, `proxy` below) or `gate` (the gate's
+proxy, which also audits each connection).
+
 `mode` is `none` (the default), `container` or `user`. In container mode:
 
 - **Script jobs** run in a fresh container of `image` (it needs a shell and the script's own
@@ -111,6 +114,14 @@ delegations from a chat channel or a schedule are then refused. The container se
   only it joins. Ada removes both networks and the proxy after the job; if Ada stopped during a
   job, the next script job removes them. A job that lists hosts is refused, and does not run,
   when `egress` is empty or the mode is `none` or `user`, since nothing would hold it to them.
+- **The gate as the proxy.** With `egress` set to `gate`, the proxy's container runs the gate
+  itself (`adanext-exec egress`, from the same `gate` or `exec.path` the job's commands use;
+  `proxy` must then be empty) with the same networks, limits and host rule. It also writes an
+  audit line for each connection: refused, opened and closed (with its bytes), into a folder of
+  its own, which Ada appends to the gate's kept audit after the job, as for the job's own
+  containers. It runs as the job's containers do, so it can write that folder, and a tunnel it
+  cannot audit is refused. It needs an adanext-exec that has `egress`; an older one ends at once
+  and the job is refused with its message.
 - **The gate runs inside the container.** Ada mounts adanext-exec into it, read-only: `gate`,
   or `exec.path` when `gate` is empty. The policy is `exec.policy`, or the user's default
   policy file (`adanext-exec/policy.json` in the user's config folder) when that is empty, also
@@ -282,7 +293,8 @@ files to it, and Ada refuses a gate in such a folder. For `write` on, give the a
 - In container mode the script runs as the same user as the gate inside, so it can add, change or
   delete lines in its own call's audit folder. That folder is a writable folder on the host even
   with `write: false`, with no size limit, so a script can fill the disk that holds Ada's data
-  directory. Ada keeps only the gate's day files from it, at most 1 MiB per call; read those
+  directory. Ada keeps only the gate's day files from it, at most 1 MiB per call or per proxy,
+  and says so in the job's output and Ada's log when it had to leave the rest; read those
   lines as the gate's record of that container, not as proof.
 - In container mode the learning pass of `ada serve` that proposes project knowledge still
   starts hrn on the host; how it should run is open (#38).

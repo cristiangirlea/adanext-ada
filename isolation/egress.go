@@ -26,7 +26,32 @@ import (
 const (
 	// EgressAda runs Ada's own proxy in a container of its own, the work's only way out.
 	EgressAda = "ada"
+	// EgressGate runs the gate's proxy (adanext-exec egress) there instead, which also writes an
+	// audit line for each connection.
+	EgressGate = "gate"
 )
+
+// egressProxy is what the proxy's container runs: a Linux program mounted at inside, its
+// arguments before the hosts, the flag each host follows, and whether it writes the gate's audit.
+type egressProxy struct {
+	program, inside string
+	args            []string
+	hostFlag        string
+	audit           bool
+}
+
+// adaProxy is Ada's own proxy, the static Linux ada at program.
+func adaProxy(program string) egressProxy {
+	return egressProxy{program: program, inside: proxyInside, hostFlag: "-host",
+		args: []string{EgressProxyCommand, "-listen", ":" + proxyPort}}
+}
+
+// gateProxy is the gate's proxy, the Linux adanext-exec at program, auditing into the state folder
+// mounted at statePath.
+func gateProxy(program string) egressProxy {
+	return egressProxy{program: program, inside: gatePath, hostFlag: "--host", audit: true,
+		args: []string{"egress", "--listen", ":" + proxyPort, "--audit-dir", statePath + "/adanext-exec/audit"}}
+}
 
 // EgressProxyCommand is the argument that makes Ada's own program the allowlist proxy.
 const EgressProxyCommand = "egress-proxy"
@@ -124,10 +149,11 @@ func (s Settings) proxyBinary() (string, error) {
 	return path, nil
 }
 
-// startEgress makes the job's networks and starts its proxy, which lets the work reach hosts and
-// nothing else. A marker in state names them until they are removed, so a run Ada did not finish
-// is cleaned up by the next.
-func startEgress(rt string, env []string, image, proxy, state string, hosts []string) (*egressRun, error) {
+// startEgress makes the job's networks and starts its proxy as user, which lets the work reach
+// hosts and nothing else. A marker in state names them until they are removed, so a run Ada did
+// not finish is cleaned up by the next. The gate's proxy writes its audit into a folder in state
+// named as its container, kept like a gate call's.
+func startEgress(rt string, env []string, image string, proxy egressProxy, user, state string, hosts []string) (*egressRun, error) {
 	if err := engineVersion(rt, env); err != nil {
 		return nil, err
 	}
@@ -140,7 +166,12 @@ func startEgress(rt string, env []string, image, proxy, state string, hosts []st
 		return nil, fmt.Errorf("record the job's networks: %w", err)
 	}
 	fail := func(err error) (*egressRun, error) {
-		return nil, errors.Join(err, removeEgress(rt, env, state, e.id))
+		rerr := removeEgress(rt, env, state, e.id)
+		if rerr == nil && proxy.audit {
+			// The proxy is gone, so what it wrote is kept now rather than by some later job.
+			rerr = (&Run{state: state}).keepAudit(e.proxy())
+		}
+		return nil, errors.Join(err, rerr)
 	}
 	// An internal network's bridge keeps an address on this computer, which leads to every
 	// service listening here; isolated gives it none.
@@ -155,10 +186,17 @@ func startEgress(rt string, env []string, image, proxy, state string, hosts []st
 	}
 	args := []string{"run", "--detach", "--name", e.proxy(), "--pull", "never", "--network", e.outside(),
 		"--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64",
-		"--user", "65534:65534", "--mount", "type=bind,source=" + proxy + ",target=" + proxyInside + ",readonly",
-		"--entrypoint", proxyInside, image, EgressProxyCommand, "-listen", ":" + proxyPort}
+		"--user", user, "--mount", "type=bind,source=" + proxy.program + ",target=" + proxy.inside + ",readonly"}
+	if proxy.audit {
+		audit := filepath.Join(state, e.proxy())
+		if err := os.Mkdir(audit, 0700); err != nil {
+			return fail(fmt.Errorf("prepare the egress proxy's audit folder: %w", err))
+		}
+		args = append(args, "--mount", "type=bind,source="+audit+",target="+statePath)
+	}
+	args = append(append(args, "--entrypoint", proxy.inside, image), proxy.args...)
 	for _, h := range hosts {
-		args = append(args, "-host", h)
+		args = append(args, proxy.hostFlag, h)
 	}
 	if _, err := runtimeCall(rt, env, args...); err != nil {
 		return fail(fmt.Errorf("start the egress proxy: %w", err))
@@ -175,6 +213,10 @@ func startEgress(rt string, env []string, image, proxy, state string, hosts []st
 		status, serr := runtimeCall(rt, env, "inspect", "--format", "{{.State.Status}}", e.proxy())
 		if s := strings.TrimSpace(status); serr == nil && (s == "exited" || s == "dead") {
 			err = fmt.Errorf("its container %s", s)
+			// It may have said why between the two reads: an older gate names the unknown command.
+			if last, lerr := runtimeCall(rt, env, "logs", "--tail", logLines, e.proxy()); lerr == nil {
+				logs = last
+			}
 		}
 		if err != nil || time.Now().After(deadline) {
 			return fail(fmt.Errorf("the egress proxy did not start: %v: %s", err, strings.TrimSpace(logs)))

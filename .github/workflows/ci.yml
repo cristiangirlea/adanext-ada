@@ -43,7 +43,9 @@ jobs:
         run: |
           docker pull -q alpine:3.22
           echo "ADA_TEST_CONTAINER_IMAGE=alpine:3.22" >> "$GITHUB_ENV"
-          echo "ADA_TEST_CONTAINER_GATE=$RUNNER_TEMP/gate/adanext-exec" >> "$GITHUB_ENV"
+          # The first commit with "adanext-exec egress", the gate's own proxy (unreleased).
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/container-gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@6ce1f9a53925482855d2ff4f4a800fc3a83243f7
+          echo "ADA_TEST_CONTAINER_GATE=$RUNNER_TEMP/container-gate/adanext-exec" >> "$GITHUB_ENV"
           # Ada's own egress proxy runs in a container of its own, so it must need no C library.
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/ada-linux" ./cmd/ada
           echo "ADA_TEST_CONTAINER_PROXY=$RUNNER_TEMP/ada-linux" >> "$GITHUB_ENV"
