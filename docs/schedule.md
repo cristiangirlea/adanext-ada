@@ -58,8 +58,10 @@ run or audit the script.
 Use `-config FILE` after `schedule` or its subcommand. Add prints the job ID.
 Place Ada's options before `--`. Everything after it belongs to the script.
 `-host` (repeat it, at most 32) lists the hosts a script job may reach over HTTPS
-when it runs in a container with `isolation.egress` set; anywhere else a job that
-lists hosts is refused. See [Security](security.md#isolation).
+when it runs isolated with `isolation.egress` set (in user mode, together with the
+account's firewall rules, which Ada cannot check: in user mode add says so); anywhere
+else a job that lists hosts is refused. See
+[Security](security.md#isolation).
 `run ID` runs once immediately, even for a disabled job, and prints the result
 locally. It needs the same exclusive writer lock as serve or chat.
 

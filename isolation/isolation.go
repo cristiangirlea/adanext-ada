@@ -61,12 +61,15 @@ type Settings struct {
 	Gate string `json:"gate"`
 	// Write lets the work change its work folder; by default it can only read it.
 	Write bool `json:"write"`
-	// Egress is how container work reaches the hosts its job lists: empty refuses a job that lists
-	// any, ada runs Ada's own allowlist proxy in a container of its own, and gate runs the gate's
-	// proxy there instead, which also audits each connection.
+	// Egress is how isolated work reaches the hosts its job lists: empty refuses a job that lists
+	// any, ada runs Ada's own allowlist proxy, and gate runs the gate's, which also audits each
+	// connection. In container mode the proxy has a container of its own; in user mode it listens
+	// on loopback, and firewall rules the user sets up keep the account from anything else.
 	Egress string `json:"egress"`
 	// Proxy is a static Linux ada the proxy's container runs; on Linux it defaults to Ada itself.
 	Proxy string `json:"proxy"`
+	// ProxyPort is the loopback port of a user-mode job's proxy; 0 means 3128.
+	ProxyPort int `json:"proxy_port"`
 	// Launcher is the program that starts the gate as Account on Windows; empty means Ada itself.
 	Launcher string `json:"-"`
 }
@@ -78,15 +81,24 @@ func (s Settings) Validate() error {
 		return nil
 	case Container:
 	case User:
-		if s.Egress != "" {
-			return fmt.Errorf("isolation.egress works with isolation.mode container only")
+		if err := s.validEgress(); err != nil {
+			return err
+		}
+		if s.Proxy != "" {
+			return fmt.Errorf("isolation.proxy is the program of a container's proxy; in isolation.mode user Ada runs the proxy itself")
+		}
+		if s.ProxyPort < 0 || s.ProxyPort > 65535 {
+			return fmt.Errorf("isolation.proxy_port must be a port number")
 		}
 		return s.validateUser()
 	default:
 		return fmt.Errorf("isolation.mode must be none, container or user")
 	}
-	if s.Egress != "" && s.Egress != EgressAda && s.Egress != EgressGate {
-		return fmt.Errorf("isolation.egress must be empty, %s or %s", EgressAda, EgressGate)
+	if err := s.validEgress(); err != nil {
+		return err
+	}
+	if s.ProxyPort != 0 {
+		return fmt.Errorf("isolation.proxy_port is for isolation.mode user; a container's proxy has a network of its own")
 	}
 	if s.Egress == EgressGate && s.Proxy != "" {
 		return fmt.Errorf("isolation.proxy is Ada's own proxy; with isolation.egress %s the gate (isolation.gate) is the proxy", EgressGate)
@@ -105,6 +117,13 @@ func (s Settings) Validate() error {
 	}
 	if s.Gate == "" && runtime.GOOS != "linux" {
 		return fmt.Errorf("isolation.gate must name a Linux adanext-exec on %s", runtime.GOOS)
+	}
+	return nil
+}
+
+func (s Settings) validEgress() error {
+	if s.Egress != "" && s.Egress != EgressAda && s.Egress != EgressGate {
+		return fmt.Errorf("isolation.egress must be empty, %s or %s", EgressAda, EgressGate)
 	}
 	return nil
 }
@@ -181,6 +200,8 @@ type Run struct {
 	// egress is this run's proxy and networks; staleEgress are those of runs Ada did not finish.
 	egress      string
 	staleEgress []string
+	// loopback is a user-mode run's proxy.
+	loopback *loopback
 }
 
 // start names a new container call and gives it an empty audit folder of its own, so the work
@@ -355,7 +376,7 @@ const auditLimit = 1 << 20
 func (r *Run) Remove() error {
 	if r.runtime == "" {
 		// An account's run has no container, and its audit stays in the account's own folder.
-		return nil
+		return r.removeLoopback()
 	}
 	r.mu.Lock()
 	names := slices.Clone(r.names)

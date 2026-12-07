@@ -50,20 +50,24 @@ jobs:
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/ada-linux" ./cmd/ada
           echo "ADA_TEST_CONTAINER_PROXY=$RUNNER_TEMP/ada-linux" >> "$GITHUB_ENV"
       - name: set up the account isolation test
-        # A second account on a throwaway runner; the gate is the first build that reads a policy root owns.
+        # A second account on a throwaway runner, held by firewall rules to the proxy's port; the gate
+        # is the first build with egress, which also reads a policy root owns (unreleased).
         if: matrix.os != 'windows-latest'
         run: |
-          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/account-gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@f0a60681508232ff6a9c0295683d68fa831baa3f
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/account-gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@6ce1f9a53925482855d2ff4f4a800fc3a83243f7
           sudo bash .github/scripts/account-isolation-setup.sh "$(id -un)" ada-test-work "$RUNNER_TEMP/account-gate/adanext-exec" >> "$GITHUB_ENV"
+          sudo bash .github/scripts/account-egress-setup.sh ada-test-work 3128 >> "$GITHUB_ENV"
       - name: set up the account isolation test on Windows
-        # A standard local account on a throwaway runner; its password goes to the runner user's credential store.
+        # A standard local account on a throwaway runner, its network blocked by a firewall rule; its
+        # password goes to the runner user's credential store.
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           $env:GOBIN = "$env:RUNNER_TEMP\account-gate"
-          go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@f0a60681508232ff6a9c0295683d68fa831baa3f
+          go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@6ce1f9a53925482855d2ff4f4a800fc3a83243f7
           if ($LASTEXITCODE) { exit 1 }
           ./.github/scripts/account-isolation-setup.ps1 ada-test-work "$env:RUNNER_TEMP\account-gate\adanext-exec.exe"
+          ./.github/scripts/account-egress-setup.ps1 ada-test-work 3128
       - run: go vet ./...
       - run: go build ./...
       - run: go test -count=1 ./...

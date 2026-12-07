@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
 	"github.com/cristiangirlea/adanext-ada/isolation/isolationtest"
 )
 
@@ -47,7 +48,6 @@ func TestValidate(t *testing.T) {
 		"isolation.egress must":                  {Mode: Container, Image: "alpine", Gate: gate, Egress: "squid"},
 		"the gate (isolation.gate) is the proxy": {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressGate, Proxy: gate},
 		"isolation.proxy must":                   {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda, Proxy: "ada"},
-		"container only":                         {Mode: User, Account: "ada-work", Work: gate, Egress: EgressAda},
 	} {
 		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%+v: %v", s, err)
@@ -112,6 +112,7 @@ func TestPrepareKeepsTheUserIDsUnderPodman(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	gatetest.Main()
 	isolationtest.Main()
 	os.Exit(m.Run())
 }

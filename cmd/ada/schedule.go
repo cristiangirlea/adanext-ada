@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/config"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/schedule"
 )
 
-func scheduleCommand(ctx context.Context, args []string, path string, out io.Writer) error {
+func scheduleCommand(ctx context.Context, args []string, path string, out, diagnostics io.Writer) error {
 	const usage = "usage: ada schedule add | list | remove ID | enable ID | disable ID | runs | run ID"
 	if len(args) == 0 {
 		return errors.New(usage)
@@ -87,6 +88,9 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 		job, err = store.Add(job, time.Now())
 		if err != nil {
 			return err
+		}
+		if len(job.Hosts) > 0 && s.Isolation.Mode == isolation.User {
+			fmt.Fprintln(diagnostics, "ada: in isolation.mode user only the firewall rules you set up for the account hold it to these hosts, and Ada cannot check them; see docs/security.md")
 		}
 		_, err = fmt.Fprintln(out, job.ID)
 	case "list":

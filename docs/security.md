@@ -82,7 +82,9 @@ delegations from a chat channel or a schedule are then refused. The container se
 ```
 
 `egress` is empty (no network), `ada` (Ada's own proxy, `proxy` below) or `gate` (the gate's
-proxy, which also audits each connection).
+proxy, which also audits each connection); in user mode it works with firewall rules you set up
+(see [Hosts for a user-mode job](#hosts-for-a-user-mode-job)), and `proxy_port` sets the
+proxy's loopback port there.
 
 `mode` is `none` (the default), `container` or `user`. In container mode:
 
@@ -113,7 +115,7 @@ proxy, which also audits each connection).
   in `image`, read-only, without capabilities, as nobody, on a second network of its own that
   only it joins. Ada removes both networks and the proxy after the job; if Ada stopped during a
   job, the next script job removes them. A job that lists hosts is refused, and does not run,
-  when `egress` is empty or the mode is `none` or `user`, since nothing would hold it to them.
+  when `egress` is empty or the mode is `none`, since nothing would hold it to them.
 - **The gate as the proxy.** With `egress` set to `gate`, the proxy's container runs the gate
   itself (`adanext-exec egress`, from the same `gate` or `exec.path` the job's commands use;
   `proxy` must then be empty) with the same networks, limits and host rule. It also writes an
@@ -269,6 +271,72 @@ Then, as yourself, run `ada isolation password ada-work` and type the same passw
 files to it, and Ada refuses a gate in such a folder. For `write` on, give the account
 `(OI)(CI)M` on the work folder in place of `RX`.
 
+#### Hosts for a user-mode job
+
+A job that lists hosts runs in user mode only with `egress` set, and only you can hold the
+account to them: Ada runs the proxy, and firewall rules you set up keep the account's own
+connections from everything else. Ada cannot check those rules, and `ada schedule add` says so
+for a job with hosts. Without them the account keeps
+all of its network access, and the proxy is only a convenience.
+
+```json
+"isolation": { "mode": "user", "account": "ada-work", "work": "/srv/ada-work", "egress": "ada", "proxy_port": 3128 }
+```
+
+- **The proxy listens on loopback** at `127.0.0.1:<proxy_port>` (3128 when it is 0) while the
+  job runs, and stops when it ends. It is the same proxy as in container mode, with the same
+  host rule: HTTPS tunnels to the listed hosts, to public addresses only. With `egress` set to
+  `ada` it runs inside Ada. With `gate`, Ada starts the gate's (`adanext-exec egress`, from
+  `exec.path`) as you, in a process tree that ends with Ada; its audit lines go to a folder of
+  its own in Ada's data directory, where the account cannot reach them, and Ada appends them to
+  the gate's kept audit after the job, at most 1 MiB, as for a container. If the port is
+  taken, the job is refused. Any program on this computer can use the proxy while it runs, but
+  only for the job's hosts.
+- **Choose a port nothing else listens on**, and keep it so: the rules below let the account
+  reach that port whether Ada's proxy holds it or not, so a proxy or another service there
+  would serve the account between jobs. Check with `ss -ltn` on Linux, `lsof -iTCP -sTCP:LISTEN`
+  on macOS, or `Get-NetTCPConnection -State Listen` on Windows.
+- **The account learns the proxy's address** from `HTTPS_PROXY` and its kin. On Linux and macOS
+  Ada sets them for the gate, and `sudo` passes them on only where its rules keep them. On
+  Windows the account's own environment holds them: set them once as the account.
+- **Firewall rules allow the account's own connections to the proxy's port and nothing else.**
+
+On Linux (these rules last until a restart; keep them with your distribution's firewall
+service):
+
+```sh
+sudo iptables -I OUTPUT 1 -m owner --uid-owner ada-work -j REJECT
+sudo iptables -I OUTPUT 1 -m owner --uid-owner ada-work -d 127.0.0.1 -p tcp --dport 3128 -j ACCEPT
+sudo ip6tables -I OUTPUT 1 -m owner --uid-owner ada-work -j REJECT
+echo 'Defaults>ada-work env_keep += "HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy"' | sudo tee /etc/sudoers.d/ada-egress >/dev/null
+sudo chmod 440 /etc/sudoers.d/ada-egress && sudo visudo -c
+```
+
+On macOS, with pf (until a restart; add the two rules to `/etc/pf.conf` to keep them), and the
+same `sudo` rule:
+
+```sh
+printf 'pass out quick proto tcp from any to 127.0.0.1 port 3128 user ada-work\nblock return out quick proto { tcp udp } user ada-work\n' | sudo pfctl -a com.apple/ada-egress -f -
+sudo pfctl -E
+```
+
+On Windows, in an administrator's PowerShell (the rule does nothing while Windows Defender
+Firewall is off for a profile, or another product has taken its place; `Get-NetFirewallProfile`
+shows which are on), then once as the account (`runas /user:ada-work powershell`):
+
+```powershell
+Set-NetFirewallProfile -All -Enabled True
+$sid = (Get-LocalUser -Name ada-work).SID.Value
+New-NetFirewallRule -DisplayName 'ada-work has no network' -Direction Outbound -Action Block -LocalUser "D:(A;;CC;;;$sid)"
+```
+
+```powershell
+[Environment]::SetEnvironmentVariable('HTTPS_PROXY', 'http://127.0.0.1:3128', 'User')
+```
+
+What these rules do not hold back is listed under [What it does not cover
+yet](#what-it-does-not-cover-yet).
+
 ### What it does not cover yet
 
 - The gate's matching is textual: it stops plausible accidents, not a determined program. A
@@ -289,7 +357,11 @@ files to it, and Ada refuses a gate in such a folder. For `write` on, give the a
   work in a script file and run that.
 - In user mode the script runs as the same account as the gate, so it can change that account's
   audit lines, and Ada does not copy them into its data directory. The account keeps its network
-  access, and can read whatever the system lets every user read.
+  access unless your firewall rules take it away, which Ada cannot check, and can read whatever
+  the system lets every user read.
+- In user mode with `egress: gate` the proxy's audit folder has no size limit while the job
+  runs, so a job that opens many tunnels can fill the disk that holds Ada's data directory. Ada
+  keeps at most 1 MiB of it, as for a container.
 - In container mode the script runs as the same user as the gate inside, so it can add, change or
   delete lines in its own call's audit folder. That folder is a writable folder on the host even
   with `write: false`, with no size limit, so a script can fill the disk that holds Ada's data
@@ -303,7 +375,19 @@ files to it, and Ada refuses a gate in such a folder. For `write` on, give the a
 - Without isolation, a program still runs as the account running Ada and can read the files
   that account can, including where a token is kept on disk. In container or user mode a script
   job cannot. In container mode a job reaches only the hosts it lists, over HTTPS; in user mode
-  the account's network is not limited.
+  the account's network is limited only by the firewall rules you set up.
+- In user mode the firewall rules hold back the account's own connections, not what other
+  programs do on its behalf. The system's name lookup service (systemd-resolved or nscd on
+  Linux, mDNSResponder on macOS, the DNS Client on Windows) looks names up for any account, so
+  a job can still send data out in the names it asks for; so can any other local service that
+  talks to the network for whoever asks. On macOS the pf rules cover TCP and UDP only, not
+  ICMP. On Windows the firewall does not filter loopback, so the account still reaches every
+  service listening on this computer's loopback, and `egress: gate` needs Ada to run
+  unelevated, as the gate refuses to run elevated.
+- In user mode on Windows Ada ends the gate's proxy without asking it first, so a tunnel still
+  open as the job ends may lack its closed line. On macOS a gate's proxy left by an Ada that
+  stopped during a job runs on until it next writes, and holds the port until then; the next
+  job with hosts is refused, saying so.
 - The egress proxy checks names, not what is sent: a listed host that relays traffic elsewhere,
   or accepts uploads, is as far as the job can reach. Each name is looked up once per tunnel
   and the address it gave is the one dialled.

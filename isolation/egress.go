@@ -322,6 +322,11 @@ func refusals(rt string, env []string, id string) string {
 	if err != nil {
 		return ""
 	}
+	return refusalNotes(logs)
+}
+
+// refusalNotes are the refusal lines of a proxy's log, as refusals gives them.
+func refusalNotes(logs string) string {
 	var lines []string
 	for line := range strings.Lines(logs) {
 		if !strings.HasPrefix(line, "refused ") {

@@ -377,12 +377,116 @@ echo all-held`).ID)
 			t.Fatalf("a canceled job left %q running as the account", left())
 		}
 	}
+	accountEgress(t, r, *now, name)
 	// A work folder the account can write is refused while isolation.write is off, and the reverse.
 	r.Isolation.Write = true
 	run, err = r.RunLocal(context.Background(), script(time.Minute, "true").ID)
 	if err != nil || run.Status != "error" || !strings.Contains(run.Output, "isolation.write is on") {
 		t.Fatalf("write on over a read-only work folder: %+v, %v", run, err)
 	}
+}
+
+// accountEgress runs a job with hosts as the real account, through each proxy on loopback, where
+// ADA_TEST_ACCOUNT_PROXY_PORT names the only port the account's firewall rules let it reach and
+// sudo passes it the proxy's address (CI sets both up as docs/security.md says). It checks from
+// inside the job that the proxy is its only way out. Nothing here reaches the internet.
+func accountEgress(t *testing.T, r *Runner, now time.Time, name string) {
+	t.Helper()
+	port := os.Getenv("ADA_TEST_ACCOUNT_PROXY_PORT")
+	if port == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("ADA_TEST_ACCOUNT_PROXY_PORT is not set in CI")
+		}
+		t.Log("ADA_TEST_ACCOUNT_PROXY_PORT is not set: the account's network is not checked")
+		return
+	}
+	// A service on every address of this computer: the account must reach it on none of them.
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	reached := make(chan struct{}, 1)
+	go func() {
+		for {
+			c, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+			select {
+			case reached <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	service := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	outside := ""
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && n.IP.To4() != nil {
+			outside = n.IP.String()
+			break
+		}
+	}
+	if outside == "" {
+		t.Fatal("this computer has no address but loopback to probe")
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := *r.Isolation
+	defer func() { *r.Isolation = old }()
+	// Traced, so a failed check names its line. A probe that must fail is written "probe && exit 1".
+	// localhost is refused either way: a static gate may find no address for it at all (502).
+	script := `set -ex
+test "$HTTPS_PROXY" = http://127.0.0.1:PORT
+ask() { printf 'CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n' "$1" "$1" | nc -w 5 127.0.0.1 PORT | head -n 1; }
+ask other.example.invalid | grep -q ' 403 '
+ask localhost | grep -qE ' (403|502) '
+nc -z -w 3 127.0.0.1 SERVICE && exit 1
+nc -z -w 3 OUTSIDE SERVICE && exit 1
+nc -z -w 3 ::1 SERVICE && exit 1
+echo egress-held`
+	script = strings.NewReplacer("PORT", port, "SERVICE", service, "OUTSIDE", outside).Replace(script)
+	for _, egress := range []string{isolation.EgressAda, isolation.EgressGate} {
+		r.Isolation.Egress, r.Isolation.ProxyPort = egress, n
+		j, err := r.Store.Add(Job{Kind: "script", Spec: "every 1m", Hosts: []string{"localhost", "api.example.invalid"}, Budget: Budget{Timeout: time.Minute},
+			Argv: []string{"sh", "-c", script}}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := r.RunLocal(context.Background(), j.ID)
+		if err != nil || run.Status != "exit 0" || !strings.Contains(run.Output, "egress-held") || proxyFailed(run.Output) ||
+			!strings.Contains(run.Output, `egress proxy refused "other.example.invalid:443": the job does not list this host`) {
+			t.Fatalf("%s: egress did not hold: %+v, %v", egress, run, err)
+		}
+		select {
+		case <-reached:
+			t.Fatalf("%s: the account reached a service on this computer", egress)
+		default:
+		}
+		if egress == isolation.EgressGate {
+			files, _ := filepath.Glob(filepath.Join(gateState(t, r), "adanext-exec", "audit", "*.jsonl"))
+			var audit strings.Builder
+			for _, f := range files {
+				data, _ := os.ReadFile(f)
+				audit.Write(data)
+			}
+			for _, part := range []string{`"outcome":"listening"`, `"target":"other.example.invalid:443","outcome":"refused"`, `"target":"localhost:443","outcome":"refused"`} {
+				if !strings.Contains(audit.String(), part) {
+					t.Fatalf("the gate's proxy audit lacks %s:\n%s", part, audit.String())
+				}
+			}
+		}
+	}
+}
+
+// proxyFailed reports output in which the job's proxy says it failed or would not stop: a job's
+// status does not show it.
+func proxyFailed(out string) bool {
+	return strings.Contains(out, "egress proxy ended") || strings.Contains(out, "the gate's egress proxy")
 }
 
 // accountRunner stands in for a second account: the fake gate runs as the user, in a work folder
@@ -402,6 +506,37 @@ func accountRunner(t *testing.T, mode string, interrupt func(*os.Process) error)
 	}
 	t.Cleanup(func() { prepareAccount, stopGrace = old, oldGrace })
 	return r, now, work
+}
+
+// A user-mode job that lists hosts reaches them through a proxy on loopback, Ada's own or the
+// gate's, which is gone when the job ends.
+func TestScriptAsAnAccountReachesItsHostsThroughALoopbackProxy(t *testing.T) {
+	for _, egress := range []string{isolation.EgressAda, isolation.EgressGate} {
+		t.Run(egress, func(t *testing.T) {
+			r, now, _ := accountRunner(t, gatetest.Allow, nil)
+			port := isolationtest.FreePort(t)
+			r.Isolation.Egress, r.Isolation.ProxyPort = egress, port
+			addr := "127.0.0.1:" + strconv.Itoa(port)
+			run, err := r.RunLocal(context.Background(), hostsJob(t, r, *now, []string{"api.example.com"}, "connect", addr, "other.example.com:443").ID)
+			if err != nil || run.Status != "exit 0" || !strings.Contains(run.Output, `proxy answered "HTTP/1.1 403 Forbidden"`) || proxyFailed(run.Output) ||
+				!strings.Contains(run.Output, `egress proxy refused "other.example.com:443"`) {
+				t.Fatalf("%+v, %v", run, err)
+			}
+			// sudo hands the account the proxy's address; on Windows the account's own environment holds it.
+			if want := `proxy variable "http://` + addr + `"`; strings.Contains(run.Output, want) == (runtime.GOOS == "windows") {
+				t.Fatalf("on %s the output is %q", runtime.GOOS, run.Output)
+			}
+			audit, _ := filepath.Glob(filepath.Join(gateState(t, r), "adanext-exec", "audit", "*.jsonl"))
+			if (len(audit) == 1) != (egress == isolation.EgressGate) {
+				t.Fatalf("the proxy's audit files %q", audit)
+			}
+			if l, err := net.Listen("tcp", addr); err != nil {
+				t.Fatalf("the proxy outlived the job: %v", err)
+			} else {
+				l.Close()
+			}
+		})
+	}
 }
 
 func TestScriptAsAnAccountStartsInItsOwnWorkFolder(t *testing.T) {
