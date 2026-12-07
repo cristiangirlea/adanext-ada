@@ -61,6 +61,11 @@ type Settings struct {
 	Gate string `json:"gate"`
 	// Write lets the work change its work folder; by default it can only read it.
 	Write bool `json:"write"`
+	// Egress is how container work reaches the hosts its job lists: empty refuses a job that lists
+	// any, ada runs Ada's own allowlist proxy in a container of its own.
+	Egress string `json:"egress"`
+	// Proxy is a static Linux ada the proxy's container runs; on Linux it defaults to Ada itself.
+	Proxy string `json:"proxy"`
 	// Launcher is the program that starts the gate as Account on Windows; empty means Ada itself.
 	Launcher string `json:"-"`
 }
@@ -72,9 +77,21 @@ func (s Settings) Validate() error {
 		return nil
 	case Container:
 	case User:
+		if s.Egress != "" {
+			return fmt.Errorf("isolation.egress works with isolation.mode container only")
+		}
 		return s.validateUser()
 	default:
 		return fmt.Errorf("isolation.mode must be none, container or user")
+	}
+	if s.Egress != "" && s.Egress != EgressAda {
+		return fmt.Errorf("isolation.egress must be empty or %s", EgressAda)
+	}
+	if err := s.egressRuntime(); err != nil {
+		return err
+	}
+	if s.Proxy != "" && !filepath.IsAbs(s.Proxy) {
+		return fmt.Errorf("isolation.proxy must be an absolute path")
 	}
 	if s.Image == "" {
 		return fmt.Errorf("isolation.image is required with isolation.mode container")
@@ -149,12 +166,17 @@ type Run struct {
 	// Interrupt, when set, asks the gate to stop its command's tree: killing what Ada started
 	// would leave the tree running where it belongs to another account.
 	Interrupt func(*os.Process) error
-	runtime   string
-	state     string
-	mu        sync.Mutex
-	names     []string
-	stale     []string
-	done      []string
+	// Notes are what the run has to add to the work's output, such as hosts the proxy refused.
+	Notes   string
+	runtime string
+	state   string
+	mu      sync.Mutex
+	names   []string
+	stale   []string
+	done    []string
+	// egress is this run's proxy and networks; staleEgress are those of runs Ada did not finish.
+	egress      string
+	staleEgress []string
 }
 
 // start names a new container call and gives it an empty audit folder of its own, so the work
@@ -177,14 +199,25 @@ func (r *Run) start() (string, string, error) {
 
 // Prepare returns the gate for one run: every gate call becomes a container run of the image with
 // only work (read-only unless Write), the gate, its policy and a fresh audit folder under state
-// mounted, and no network. host is the exec setting: its policy, or the user's default policy file,
-// is mounted, and its binary is used where isolation.gate is empty.
-func (s Settings) Prepare(host execgate.Gate, work, state string, without []string) (*Run, error) {
+// mounted. host is the exec setting: its policy, or the user's default policy file, is mounted, and
+// its binary is used where isolation.gate is empty. With no hosts the work has no network; with
+// hosts its only way out is a proxy that lets it reach them and nothing else.
+func (s Settings) Prepare(host execgate.Gate, work, state string, without, hosts []string) (*Run, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
 	if s.Mode != Container {
 		return nil, fmt.Errorf("isolation.mode %q has no container to prepare", s.Mode)
+	}
+	if err := s.checkHosts(hosts); err != nil {
+		return nil, err
+	}
+	var proxy string
+	if len(hosts) > 0 {
+		var err error
+		if proxy, err = s.proxyBinary(); err != nil {
+			return nil, err
+		}
 	}
 	rt, err := lookRuntime(s.Runtime)
 	if err != nil {
@@ -206,7 +239,7 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without []stri
 			return nil, err
 		}
 	}
-	for _, path := range []string{work, gate, state, policy} {
+	for _, path := range []string{work, gate, state, policy, proxy} {
 		// A comma would end the path inside the runtime's --mount value.
 		if strings.Contains(path, ",") {
 			return nil, fmt.Errorf("isolation cannot mount %s: the path holds a comma", path)
@@ -229,6 +262,9 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without []stri
 				// Already merged, only its deletion failed: deleted again, never copied twice.
 				r.done = append(r.done, e.Name())
 			}
+			if id, ok := strings.CutPrefix(e.Name(), egressMarker); ok && e.Type().IsRegular() {
+				r.staleEgress = append(r.staleEgress, id)
+			}
 		}
 	}
 	mount := func(host, inside string, write bool) []string {
@@ -238,12 +274,22 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without []stri
 		}
 		return []string{"--mount", m}
 	}
+	network := []string{"--network", "none"}
+	if len(hosts) > 0 {
+		e, err := startEgress(rt, env, s.Image, proxy, state, hosts)
+		if err != nil {
+			return nil, err
+		}
+		r.egress = e.id
+		network = append([]string{"--network", e.inside()}, proxyEnv()...)
+	}
 	// --pull never: a mistyped image is refused, never fetched from a registry.
-	args := []string{"--pull", "never", "--network", "none", "--read-only", "--tmpfs", "/tmp",
+	args := []string{"--pull", "never", "--read-only", "--tmpfs", "/tmp",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256",
 		"--workdir", workPath,
 		"--env", "HOME=/tmp", "--env", "XDG_STATE_HOME=" + statePath, "--env", "XDG_CONFIG_HOME=/tmp/.config",
 	}
+	args = append(args, network...)
 	args = append(args, mount(work, workPath, s.Write)...)
 	args = append(args, mount(gate, gatePath, false)...)
 	// Never root inside: the gate refuses root, and so should the work. On a Linux host the files
@@ -253,7 +299,7 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without []stri
 		user = strconv.Itoa(uid) + ":" + strconv.Itoa(os.Getgid())
 	}
 	args = append(args, "--user", user)
-	if strings.HasPrefix(strings.ToLower(filepath.Base(rt)), "podman") {
+	if podman(rt) {
 		// Rootless podman shows the user's files as root's unless it keeps the user's ids.
 		args = append(args, "--userns=keep-id")
 	}
@@ -328,6 +374,17 @@ func (r *Run) Remove() error {
 	for _, name := range r.done {
 		if err := os.RemoveAll(filepath.Join(r.state, name)); err != nil {
 			errs = append(errs, fmt.Errorf("remove the gate's audit folder %s: %w", name, err))
+		}
+	}
+	// After the work's containers, which hold the job's network while they run.
+	ids := slices.Clone(r.staleEgress)
+	if r.egress != "" {
+		r.Notes = refusals(r.runtime, r.Env, r.egress)
+		ids = append(ids, r.egress)
+	}
+	for _, id := range ids {
+		if err := removeEgress(r.runtime, r.Env, r.state, id); err != nil {
+			errs = append(errs, fmt.Errorf("%w (tried again with the next job)", err))
 		}
 	}
 	return errors.Join(errs...)

@@ -247,6 +247,14 @@ func (r *Runner) script(ctx context.Context, j Job) (output, status string, err 
 	if err != nil {
 		return "", "", err
 	}
+	// Only a container's network can be held to the listed hosts; anywhere else they would mean nothing.
+	if len(j.Hosts) > 0 && (r.Isolation == nil || r.Isolation.Mode != isolation.Container) {
+		mode := isolation.None
+		if r.Isolation != nil && r.Isolation.Mode != "" {
+			mode = r.Isolation.Mode
+		}
+		return "", "", fmt.Errorf("job %s lists hosts, and isolation.mode %s does not limit its network; it needs isolation.mode container with isolation.egress set", j.ID, mode)
+	}
 	// A script job always starts from a schedule, so it runs isolated whenever isolation is on.
 	var interrupt func(*os.Process) error
 	if r.Isolation != nil && r.Isolation.On() {
@@ -258,14 +266,18 @@ func (r *Runner) script(ctx context.Context, j Job) (output, status string, err 
 				work, interrupt = run.Work, run.Interrupt
 			}
 		} else {
-			run, perr = r.Isolation.Prepare(*r.Gate, work, state, r.WithoutEnv)
+			run, perr = r.Isolation.Prepare(*r.Gate, work, state, r.WithoutEnv, j.Hosts)
 		}
 		if perr != nil {
 			return "", "", perr
 		}
 		defer func() {
 			// A container that outlived the run, or audit lines that could not be kept, are reported.
-			if rerr := run.Remove(); rerr != nil {
+			rerr := run.Remove()
+			if run.Notes != "" && err == nil {
+				output = tail(output + "\n" + run.Notes)
+			}
+			if rerr != nil {
 				r.log(fmt.Sprintf("schedule: job %s: %v", j.ID, rerr))
 				if err != nil {
 					// The caller reports err in place of the output.

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/cristiangirlea/adanext-ada/internal/egress"
 	"github.com/cristiangirlea/adanext-ada/memory"
 )
 
@@ -44,12 +45,14 @@ type Budget struct {
 	Timeout       time.Duration `json:"timeout"`
 }
 type Job struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	Spec    string    `json:"spec"`
-	Kind    string    `json:"kind"`
-	Prompt  string    `json:"prompt,omitempty"`
-	Argv    []string  `json:"argv,omitempty"`
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Spec   string   `json:"spec"`
+	Kind   string   `json:"kind"`
+	Prompt string   `json:"prompt,omitempty"`
+	Argv   []string `json:"argv,omitempty"`
+	// Hosts are what a script job may reach when isolation limits its network.
+	Hosts   []string  `json:"hosts,omitempty"`
 	Target  Target    `json:"target"`
 	Budget  Budget    `json:"budget"`
 	Created time.Time `json:"created"`
@@ -66,6 +69,9 @@ type Run struct {
 }
 type Store struct{ Memory *memory.Store }
 
+// hostLimit keeps a job's hosts, each an argument of the proxy's command, few.
+const hostLimit = 32
+
 func (j Job) validate() error {
 	switch j.Kind {
 	case "script":
@@ -78,8 +84,8 @@ func (j Job) validate() error {
 			}
 		}
 	case "prompt":
-		if strings.TrimSpace(j.Prompt) == "" || len(j.Argv) > 0 {
-			return fmt.Errorf("prompt job requires text and no argv")
+		if strings.TrimSpace(j.Prompt) == "" || len(j.Argv) > 0 || len(j.Hosts) > 0 {
+			return fmt.Errorf("prompt job requires text and no argv or hosts")
 		}
 	default:
 		return fmt.Errorf("unknown job kind %q", j.Kind)
@@ -88,6 +94,14 @@ func (j Job) validate() error {
 		target, err := ParseTarget(j.Target.String())
 		if err != nil || target != j.Target {
 			return fmt.Errorf("invalid delivery target")
+		}
+	}
+	if len(j.Hosts) > hostLimit {
+		return fmt.Errorf("a job lists at most %d hosts", hostLimit)
+	}
+	for _, h := range j.Hosts {
+		if err := egress.Check(h); err != nil {
+			return err
 		}
 	}
 	if j.Budget.Timeout <= 0 || j.Budget.MaxIterations <= 0 {

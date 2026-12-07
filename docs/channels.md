@@ -37,8 +37,11 @@ the plugin's token too. Two enabled channels whose manifests name the same
 `secret_env` both fail to start, so neither plugin gets the other's token. A plugin
 still runs as the same user as Ada; separating them belongs to the isolation
 slice. The hosts list
-documents intended network destinations. Network enforcement belongs to the
-isolation slice.
+documents intended network destinations: each entry is an exact host name or
+`*.` and a domain of at least two labels, matching exactly one label before it
+(`*.discord.gg` matches `gateway-us-east1-b.discord.gg`, not `a.b.discord.gg`).
+A manifest with any other entry is refused and its plugin does not start. A
+plugin is not yet held to its hosts.
 
 Run `ada serve [-config FILE]` to start enabled plugins. Status goes to stderr.
 Only one serve or chat process can write sessions in a data directory. Ctrl-C

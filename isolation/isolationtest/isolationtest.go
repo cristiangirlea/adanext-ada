@@ -4,11 +4,13 @@
 package isolationtest
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -50,12 +52,61 @@ func fake(args []string) int {
 		}
 		return 0
 	}
+	if step := failing(exe, args); step != "" {
+		fmt.Fprintln(os.Stderr, "Error response from daemon: "+step+" failed")
+		return 1
+	}
+	if args[0] == "version" {
+		// A Docker Engine that gives internal networks no address on the host, or, for "old engine", one before.
+		if _, err := os.Stat(exe + ".fails-old engine"); err == nil {
+			fmt.Println("27.5.1")
+		} else {
+			fmt.Println("29.4.2")
+		}
+		return 0
+	}
+	if args[0] == "inspect" {
+		if _, err := os.Stat(exe + ".fails-exited"); err == nil {
+			fmt.Println("exited")
+		} else {
+			fmt.Println("running")
+		}
+		return 0
+	}
+	if args[0] == "logs" {
+		// What the egress proxy said: its ready line, then whatever the test put in.
+		for _, step := range []string{"not ready", "exited"} {
+			if _, err := os.Stat(exe + ".fails-" + step); err == nil {
+				return 0
+			}
+		}
+		fmt.Println("egress proxy ready on [::]:3128 for the job's hosts")
+		if data, err := os.ReadFile(exe + ".proxy-log"); err == nil {
+			os.Stdout.Write(data)
+		}
+		return 0
+	}
+	if args[0] == "network" {
+		if len(args) > 1 && args[1] == "inspect" {
+			// A subnet no host holds, or, for "host reachable", one this computer has an address in.
+			subnet := "198.51.100.0/24"
+			if _, err := os.Stat(exe + ".fails-host reachable"); err == nil {
+				subnet = "127.0.0.0/8"
+			}
+			fmt.Printf(`[{"Name":%q,"IPAM":{"Config":[{"Subnet":%q}]}}]`+"\n", args[len(args)-1], subnet)
+		}
+		return 0
+	}
 	if args[0] != "run" {
 		return 0
 	}
 	if !strings.Contains(strings.Join(args, "\n"), "--pull\nnever") {
 		fmt.Fprintln(os.Stderr, "docker: run without --pull never would fetch a missing image")
 		return 125
+	}
+	if slices.Contains(args, "--detach") {
+		// The egress proxy's container: it runs in the background, here not at all.
+		return 0
 	}
 	mounts := map[string]string{}
 	env := os.Environ()
@@ -146,6 +197,89 @@ func FailRemove(t *testing.T, path string) {
 	if err := os.WriteFile(path+".rm-fails", nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// ProxyLog makes the runtime's egress proxy print text after its ready line.
+func ProxyLog(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path+".proxy-log", []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Steps of starting the egress proxy that FailStep can make fail.
+var EgressSteps = []string{"version", "old engine", "network create --internal", "host reachable", "network inspect", "network create", "run --detach", "network connect", "logs", "not ready", "exited"}
+
+// FailStep makes the runtime at path fail one step of starting the egress proxy; "old engine"
+// reports a Docker Engine before 28; "not ready" and "exited" make the proxy never say it listens,
+// still running or ended; "host reachable" gives the job's network a subnet this computer has an
+// address in.
+func FailStep(t *testing.T, path, step string) {
+	t.Helper()
+	if err := os.WriteFile(path+".fails-"+step, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failing names the step of args that the test made fail, if any.
+func failing(exe string, args []string) string {
+	var step string
+	switch {
+	case len(args) > 2 && args[0] == "network" && args[1] == "create" && args[2] == "--internal":
+		step = "network create --internal"
+	case len(args) > 1 && args[0] == "network" && args[1] == "create":
+		step = "network create"
+	case len(args) > 1 && args[0] == "network" && args[1] == "connect":
+		step = "network connect"
+	case len(args) > 1 && args[0] == "network" && args[1] == "inspect":
+		step = "network inspect"
+	case args[0] == "version":
+		step = "version"
+	case args[0] == "run" && slices.Contains(args, "--detach"):
+		step = "run --detach"
+	case args[0] == "logs":
+		step = "logs"
+	default:
+		return ""
+	}
+	if _, err := os.Stat(exe + ".fails-" + step); err != nil {
+		return ""
+	}
+	return step
+}
+
+// LinuxProgram writes the header of a Linux program, enough for Ada to tell whether it needs the
+// system's C library (dynamic) or not, and returns its path.
+func LinuxProgram(t *testing.T, dynamic bool) string {
+	t.Helper()
+	var phnum uint16
+	if dynamic {
+		phnum = 1
+	}
+	b := []byte{0x7f, 'E', 'L', 'F', 2, 1, 1}
+	b = append(b, make([]byte, 9)...)
+	b = binary.LittleEndian.AppendUint16(b, 2)  // an executable
+	b = binary.LittleEndian.AppendUint16(b, 62) // x86-64
+	b = binary.LittleEndian.AppendUint32(b, 1)
+	b = binary.LittleEndian.AppendUint64(b, 0)  // entry
+	b = binary.LittleEndian.AppendUint64(b, 64) // program headers right after this one
+	b = binary.LittleEndian.AppendUint64(b, 0)  // no sections
+	b = binary.LittleEndian.AppendUint32(b, 0)
+	b = binary.LittleEndian.AppendUint16(b, 64)
+	b = binary.LittleEndian.AppendUint16(b, 56)
+	b = binary.LittleEndian.AppendUint16(b, phnum)
+	b = binary.LittleEndian.AppendUint16(b, 64)
+	b = binary.LittleEndian.AppendUint16(b, 0)
+	b = binary.LittleEndian.AppendUint16(b, 0)
+	if dynamic {
+		b = binary.LittleEndian.AppendUint32(b, 3) // PT_INTERP: the loader of the system's libraries
+		b = append(b, make([]byte, 52)...)
+	}
+	path := filepath.Join(t.TempDir(), "ada-linux")
+	if err := os.WriteFile(path, b, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // Calls returns the arguments of each call of kind ("run" or "rm") the runtime at path received;

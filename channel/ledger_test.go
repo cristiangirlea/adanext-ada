@@ -155,6 +155,28 @@ func TestManifestRefusesHRNCredentials(t *testing.T) {
 	}
 }
 
+func TestManifestChecksItsHosts(t *testing.T) {
+	ch := Settings{Name: "echo", Path: filepath.Join(t.TempDir(), "bin")}
+	write := func(hosts string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(filepath.Dir(ch.Path), "channel.json"), []byte(`{"name":"echo","hosts":`+hosts+`}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, hosts := range []string{`[]`, `["localhost"]`, `["discord.com","gateway.discord.gg","*.discord.gg"]`, `["slack.com","*.slack.com"]`} {
+		write(hosts)
+		if m, err := ch.Manifest(); err != nil || len(m.Hosts) == 0 && hosts != `[]` {
+			t.Fatalf("hosts %s: %+v, %v", hosts, m, err)
+		}
+	}
+	for _, hosts := range []string{`["*.com"]`, `["*.*.discord.gg"]`, `["a.*.discord.gg"]`, `["192.0.2.1"]`, `["discord.com:443"]`, `[""]`, `["discord.com","bad host"]`} {
+		write(hosts)
+		if _, err := ch.Manifest(); err == nil || !strings.Contains(err.Error(), "hosts in channel.json") {
+			t.Fatalf("hosts %s: %v", hosts, err)
+		}
+	}
+}
+
 func TestManifestRefusesNamesOtherProgramsGet(t *testing.T) {
 	ch := Settings{Name: "echo", Path: filepath.Join(t.TempDir(), "bin")}
 	for _, name := range []string{"PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "LC_CTYPE"} {

@@ -69,6 +69,19 @@ func TestScheduleCLI(t *testing.T) {
 		t.Fatal(out)
 	}
 	must("remove", id)
+	// The hosts a job may reach are listed with it; one that is not a host name is refused.
+	id = must("add", "-spec", "every 1m", "-host", "api.example.com", "-host", "*.example.net", "-script", "--", exe)
+	if out := must("list"); !strings.Contains(out, "hosts=api.example.com,*.example.net") {
+		t.Fatal(out)
+	}
+	// Run without isolation, nothing would hold the job to them: refused, not run.
+	if out, err := call("run", id); err == nil || !strings.Contains(out, "does not limit its network") {
+		t.Fatalf("a job with hosts ran unisolated: %s", out)
+	}
+	must("remove", id)
+	if _, err := call("add", "-spec", "every 1m", "-host", "*.com", "-script", "--", exe); err == nil {
+		t.Fatal("accepted *.com")
+	}
 	if out := must("list"); out != "" {
 		t.Fatal(out)
 	}

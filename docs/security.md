@@ -75,7 +75,9 @@ delegations from a chat channel or a schedule are then refused. The container se
   "runtime": "docker",
   "image": "alpine:3.22",
   "gate": "/absolute/path/to/linux/adanext-exec",
-  "write": false
+  "write": false,
+  "egress": "ada",
+  "proxy": "/absolute/path/to/static/linux/ada"
 }
 ```
 
@@ -84,8 +86,31 @@ delegations from a chat channel or a schedule are then refused. The container se
 - **Script jobs** run in a fresh container of `image` (it needs a shell and the script's own
   tools, and must already be on the host: Ada never pulls one), started with `runtime` (`docker` or `podman`, by name or path). The container sees
   only the job's work folder, at `/work`, read-only unless `write` is `true`. Its root file
-  system is read-only, apart from a scratch `/tmp`. It has no network, no capabilities, no
-  privilege escalation, at most 256 processes, and it never runs as root.
+  system is read-only, apart from a scratch `/tmp`. It has no network unless its job lists
+  hosts (below), no capabilities, no privilege escalation, at most 256 processes, and it never
+  runs as root.
+- **Hosts a job may reach.** A script job can list hosts (`ada schedule add -host
+  api.example.com -host '*.example.net' ...`): an exact name, or `*.` and a domain of at least
+  two labels, which matches exactly one label before it (`*.example.net` matches
+  `eu.example.net`, not `a.b.example.net`). With `egress` set to `ada`, the job's containers
+  join an internal network of their own, with no route anywhere and no outside name lookups.
+  An internal network alone still leads to this computer, through its bridge's address, so
+  `egress` needs Docker Engine 28 or later (asked of the daemon itself), whose isolated mode
+  gives the bridge no address here, and Ada checks it: a network on which this computer has an
+  address is refused. CI checks on Docker Engine that the job reaches neither the outside, nor
+  outside names, nor a service listening on the host, and that a plain internal network is
+  refused. Their only
+  way out is a second container running Ada's own proxy, which opens HTTPS tunnels (`CONNECT`
+  to port 443) to the listed hosts and nothing else, and only to the public addresses their
+  names resolve to: a listed name that leads to a private, loopback or link-local address is
+  refused, so it cannot reach the host or your network. The job gets `HTTPS_PROXY` and its
+  kin pointing at the proxy; a program that ignores them reaches nothing. What the proxy
+  refused is added to the job's output. The proxy's container runs `proxy`, a Linux `ada`
+  built with `CGO_ENABLED=0` (on Linux Ada itself when `proxy` is empty, if it was built so),
+  in `image`, read-only, without capabilities, as nobody, on a second network of its own that
+  only it joins. Ada removes both networks and the proxy after the job; if Ada stopped during a
+  job, the next script job removes them. A job that lists hosts is refused, and does not run,
+  when `egress` is empty or the mode is `none` or `user`, since nothing would hold it to them.
 - **The gate runs inside the container.** Ada mounts adanext-exec into it, read-only: `gate`,
   or `exec.path` when `gate` is empty. The policy is `exec.policy`, or the user's default
   policy file (`adanext-exec/policy.json` in the user's config folder) when that is empty, also
@@ -99,11 +124,13 @@ delegations from a chat channel or a schedule are then refused. The container se
   stopped during a job, the next script job removes that job's container and keeps its audit
   lines, once.
 - **Delegated hrn runs** started from a chat channel or a schedule are refused: hrn needs a
-  model's network and its agent programs, which an isolated run cannot have until network
-  limits exist. A delegation from `ada chat` at this computer runs as before.
+  model's network and its agent programs, which an isolated run does not have yet. A
+  delegation from `ada chat` at this computer runs as before.
 
 Container mode needs a Linux host with a rootful Docker, or podman (Ada adds
-`--userns=keep-id`). The gate checks that its policy and audit folder belong to the user it
+`--userns=keep-id`). Hosts for a job need Docker Engine: `egress` is refused under podman, whose
+internal network either keeps an address on this computer or keeps its bridge where Ada cannot
+check it. The gate checks that its policy and audit folder belong to the user it
 runs as. A Linux host's bind mounts keep the user's ids; Docker Desktop's on Windows and macOS
 show every file as root's, so there the gate refuses and nothing runs.
 
@@ -263,7 +290,13 @@ files to it, and Ada refuses a gate in such a folder. For `write` on, give the a
   task (cristiangirlea/harness#1015).
 - Without isolation, a program still runs as the account running Ada and can read the files
   that account can, including where a token is kept on disk. In container or user mode a script
-  job cannot; network limits for isolated work are still to come.
+  job cannot. In container mode a job reaches only the hosts it lists, over HTTPS; in user mode
+  the account's network is not limited.
+- The egress proxy checks names, not what is sent: a listed host that relays traffic elsewhere,
+  or accepts uploads, is as far as the job can reach. Each name is looked up once per tunnel
+  and the address it gave is the one dialled.
+- Channel plugins are not isolated work: their manifests' hosts are checked for form, and a
+  plugin is not held to them.
 - Ada's own git commands for learning (fixed arguments, repository hooks turned off) and the
   programs it keeps running (MCP servers, channel plugins) are started directly. They are
   programs Ada is configured to run, not commands a chat or a job writes.

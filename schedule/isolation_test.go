@@ -3,11 +3,13 @@ package schedule
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -476,5 +478,240 @@ func TestCanceledAccountScriptAsksTheGateBeforeKilling(t *testing.T) {
 				t.Fatalf("the script's child wrote its file: %v, want %v", err == nil, c.child)
 			}
 		})
+	}
+}
+
+func hostsJob(t *testing.T, r *Runner, now time.Time, hosts []string, args ...string) Job {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := r.Store.Add(Job{Kind: "script", Spec: "every 1m", Argv: append([]string{exe, "-test.run=TestScriptHelper", "--", "--schedule-helper"}, args...),
+		Hosts: hosts, Budget: Budget{Timeout: time.Minute}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func gateState(t *testing.T, r *Runner) string {
+	t.Helper()
+	var dir string
+	if err := r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
+		dir = filepath.Join(root.Name(), "gate-state")
+		return root.MkdirAll("gate-state", 0700)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestScriptContainerReachesItsHostsOnlyThroughTheProxy(t *testing.T) {
+	r, now, rt := containerRunner(t, gatetest.Allow)
+	r.Isolation.Egress = isolation.EgressAda
+	r.Isolation.Proxy = isolationtest.LinuxProgram(t, false)
+	isolationtest.ProxyLog(t, rt, "tunnel to \"api.example.com:443\"\nrefused \"other.example.com:443\": the job does not list this host\n")
+	j := hostsJob(t, r, *now, []string{"api.example.com", "*.example.net"}, "exit", "0")
+	run, err := r.RunLocal(context.Background(), j.ID)
+	if err != nil || run.Status != "exit 0" || !strings.Contains(run.Output, `egress proxy refused "other.example.com:443": the job does not list this host`) {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	if strings.Contains(run.Output, "tunnel to") {
+		t.Fatalf("the output lists the tunnels too: %q", run.Output)
+	}
+	networks := isolationtest.Calls(t, rt, "network")
+	if len(networks) != 6 || len(networks[0]) != 5 || !strings.HasPrefix(networks[0][4], "ada-in-") {
+		t.Fatalf("network calls %q", networks)
+	}
+	id := strings.TrimPrefix(networks[0][4], "ada-in-")
+	inside, outside, proxy := "ada-in-"+id, "ada-out-"+id, "ada-proxy-"+id
+	want := [][]string{{"create", "--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", inside}, {"inspect", inside},
+		{"create", outside}, {"connect", "--alias", "ada-proxy", inside, proxy}, {"rm", inside}, {"rm", outside}}
+	for i := range want {
+		if !slices.Equal(networks[i], want[i]) {
+			t.Fatalf("network call %d is %q, want %q", i, networks[i], want[i])
+		}
+	}
+	calls := isolationtest.Calls(t, rt, "run")
+	if len(calls) != 3 {
+		t.Fatalf("want the proxy, the handshake and the run, got %d calls", len(calls))
+	}
+	joined := strings.Join(calls[0], "\n")
+	for _, part := range []string{"--detach", "--name\n" + proxy, "--pull\nnever", "--network\n" + outside, "--read-only", "--cap-drop\nALL",
+		"--security-opt\nno-new-privileges", "--user\n65534:65534", "--mount\ntype=bind,source=" + r.Isolation.Proxy + ",target=/opt/ada/ada,readonly",
+		"--entrypoint\n/opt/ada/ada\nada-test-image\negress-proxy\n-listen\n:3128\n-host\napi.example.com\n-host\n*.example.net"} {
+		if !strings.Contains(joined, part) {
+			t.Fatalf("the proxy's arguments lack %q:\n%s", part, joined)
+		}
+	}
+	for _, args := range calls[1:] {
+		if n := flagValues(args, "--network"); !slices.Equal(n, []string{inside}) {
+			t.Fatalf("the work's networks are %q, want only %s", n, inside)
+		}
+		env := flagValues(args, "--env")
+		for _, e := range []string{"HTTPS_PROXY=http://ada-proxy:3128", "https_proxy=http://ada-proxy:3128", "NO_PROXY="} {
+			if !slices.Contains(env, e) {
+				t.Fatalf("the work's variables %q lack %s", env, e)
+			}
+		}
+	}
+	if rm := isolationtest.Calls(t, rt, "rm"); len(rm) != 2 || !slices.Equal(rm[1], []string{"--force", proxy}) {
+		t.Fatalf("rm calls %q", rm)
+	}
+	if left, _ := filepath.Glob(filepath.Join(gateState(t, r), "egress-*")); len(left) != 0 {
+		t.Fatalf("markers left: %q", left)
+	}
+}
+
+func TestScriptHostsAreRefusedWhereNothingHoldsTheJobToThem(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  func(r *Runner)
+		want string
+	}{
+		"no isolation":      {func(r *Runner) { r.Isolation = nil }, "isolation.mode none does not limit its network"},
+		"user mode":         {func(r *Runner) { r.Isolation = &isolation.Settings{Mode: isolation.User} }, "isolation.mode user does not limit its network"},
+		"no egress setting": {func(r *Runner) {}, "isolation.egress is not set"},
+		"a dynamic proxy": {func(r *Runner) {
+			r.Isolation.Egress, r.Isolation.Proxy = isolation.EgressAda, isolationtest.LinuxProgram(t, true)
+		}, "needs the system's C library"},
+		"a proxy that is none": {func(r *Runner) {
+			r.Isolation.Egress, r.Isolation.Proxy = isolation.EgressAda, filepath.Join(t.TempDir(), "none")
+		}, "is not a Linux program"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, now, rt := containerRunner(t, gatetest.Allow)
+			c.set(r)
+			marker := filepath.Join(t.TempDir(), "ran")
+			run, err := r.RunLocal(context.Background(), hostsJob(t, r, *now, []string{"api.example.com"}, "marker", marker).ID)
+			if err != nil || run.Status != "error" || !strings.Contains(run.Output, c.want) {
+				t.Fatalf("%+v, %v, want %q", run, err, c.want)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the script ran: %v", err)
+			}
+			if calls := isolationtest.Calls(t, rt, "run"); len(calls) != 0 {
+				t.Fatalf("the runtime started %d containers", len(calls))
+			}
+		})
+	}
+}
+
+func TestScriptEgressThatFailsToStartRunsNothing(t *testing.T) {
+	r, now, rt := containerRunner(t, gatetest.Allow)
+	r.Isolation.Egress = isolation.EgressAda
+	r.Isolation.Proxy = isolationtest.LinuxProgram(t, false)
+	isolationtest.FailStep(t, rt, "network connect")
+	marker := filepath.Join(t.TempDir(), "ran")
+	run, err := r.RunLocal(context.Background(), hostsJob(t, r, *now, []string{"api.example.com"}, "marker", marker).ID)
+	if err != nil || run.Status != "error" || !strings.Contains(run.Output, "connect the egress proxy") {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the script ran: %v", err)
+	}
+	if calls := isolationtest.Calls(t, rt, "run"); len(calls) != 1 || !slices.Contains(calls[0], "--detach") {
+		t.Fatalf("the runtime started more than the proxy: %q", calls)
+	}
+}
+
+func TestScriptContainerRemovesTheNetworksOfAnUnfinishedRun(t *testing.T) {
+	r, now, rt := containerRunner(t, gatetest.Allow)
+	if err := os.WriteFile(filepath.Join(gateState(t, r), "egress-0123abcd"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := r.RunLocal(context.Background(), helperJob(t, r, *now, time.Minute, "exit", "0").ID); err != nil || run.Status != "exit 0" {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	networks := isolationtest.Calls(t, rt, "network")
+	if len(networks) != 2 || !slices.Equal(networks[0], []string{"rm", "ada-in-0123abcd"}) || !slices.Equal(networks[1], []string{"rm", "ada-out-0123abcd"}) {
+		t.Fatalf("network calls %q", networks)
+	}
+	if rm := isolationtest.Calls(t, rt, "rm"); len(rm) != 2 || !slices.Equal(rm[1], []string{"--force", "ada-proxy-0123abcd"}) {
+		t.Fatalf("rm calls %q", rm)
+	}
+	if _, err := os.Stat(filepath.Join(gateState(t, r), "egress-0123abcd")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the marker is left: %v", err)
+	}
+}
+
+// TestScriptEgressInARealContainer shows, with a real runtime, the real gate and Ada's own proxy,
+// that a job with hosts has no way out but the proxy, and that the proxy turns away a host the job
+// does not list and a listed name that leads to the host itself. CI runs it on Linux. Nothing here
+// reaches the internet: the one listed host that resolves is localhost.
+func TestScriptEgressInARealContainer(t *testing.T) {
+	image, gate, proxy := os.Getenv("ADA_TEST_CONTAINER_IMAGE"), os.Getenv("ADA_TEST_CONTAINER_GATE"), os.Getenv("ADA_TEST_CONTAINER_PROXY")
+	if image == "" || gate == "" || proxy == "" {
+		if os.Getenv("CI") != "" && runtime.GOOS == "linux" {
+			t.Fatal("ADA_TEST_CONTAINER_IMAGE, ADA_TEST_CONTAINER_GATE and ADA_TEST_CONTAINER_PROXY are not set in CI")
+		}
+		t.Skip("ADA_TEST_CONTAINER_IMAGE, ADA_TEST_CONTAINER_GATE and ADA_TEST_CONTAINER_PROXY are not set")
+	}
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"version":1,"rules":[{"name":"ada-test-refuse","match":"refuse-me","decision":"refuse"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, now := fixture(t)
+	r.Gate = &execgate.Gate{Path: gate, Policy: policy}
+	rt := os.Getenv("ADA_TEST_CONTAINER_RUNTIME")
+	r.Isolation = &isolation.Settings{Mode: isolation.Container, Runtime: rt, Image: image, Gate: gate, Egress: isolation.EgressAda, Proxy: proxy}
+	if rt == "" {
+		rt = "docker"
+	}
+	// A service on every address of the host: the job's network must not lead to it.
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	reached := make(chan struct{}, 1)
+	go func() {
+		if c, err := listener.Accept(); err == nil {
+			c.Close()
+			reached <- struct{}{}
+		}
+	}()
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	// Traced, so a failed check names its line in the job's output. A probe that must fail is
+	// written "probe && exit 1": set -e ignores a command that starts with "!".
+	script := `set -ex
+test "$HTTPS_PROXY" = http://ada-proxy:3128
+test "$(ls /sys/class/net | sort | tr '\n' ' ')" = "eth0 lo "
+nc -w 3 192.0.2.1 443 </dev/null 2>/dev/null && exit 1
+timeout 5 nslookup -type=a ada-proxy.
+timeout 5 nslookup -type=a example.com. && exit 1
+gw=$(ip -4 route | awk '/dev eth0/ { split($1, n, "[./]"); print n[1] "." n[2] "." n[3] "." n[4] + 1; exit }')
+test -n "$gw"
+nc -w 3 "$gw" HOST_PORT </dev/null 2>/dev/null && exit 1
+test -z "$(ip -6 addr show dev eth0 | grep inet6)"
+ask() { printf 'CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n' "$1" "$1" | nc -w 5 ada-proxy 3128 | head -n 1; }
+ask other.example.invalid | grep -q ' 403 '
+ask localhost | grep -q ' 403 '
+ask api.example.invalid | grep -q ' 502 '
+echo egress-held`
+	j, err := r.Store.Add(Job{Kind: "script", Spec: "every 1m", Hosts: []string{"localhost", "api.example.invalid"}, Budget: Budget{Timeout: time.Minute},
+		Argv: []string{"sh", "-c", strings.ReplaceAll(script, "HOST_PORT", port)}}, *now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := r.RunLocal(context.Background(), j.ID)
+	if err != nil || run.Status != "exit 0" || !strings.Contains(run.Output, "egress-held") {
+		t.Fatalf("egress did not hold: %+v, %v", run, err)
+	}
+	select {
+	case <-reached:
+		t.Fatal("the job reached a service on the host")
+	default:
+	}
+	for _, line := range []string{`egress proxy refused "other.example.invalid:443": the job does not list this host`,
+		`egress proxy refused "localhost:443": the name resolves to no public address`} {
+		if !strings.Contains(run.Output, line) {
+			t.Fatalf("the output lacks %q:\n%s", line, run.Output)
+		}
+	}
+	for _, args := range [][]string{{"ps", "--all", "--quiet", "--filter", "name=ada-proxy-"}, {"network", "ls", "--quiet", "--filter", "name=ada-in-"}, {"network", "ls", "--quiet", "--filter", "name=ada-out-"}} {
+		if out, err := exec.Command(rt, args...).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "" {
+			t.Fatalf("%s %q left: %s, %v", rt, args, out, err)
+		}
 	}
 }

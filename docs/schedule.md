@@ -47,6 +47,7 @@ run or audit the script.
 
     ada schedule add -name morning -spec "0 8 * * 1-5" -prompt "Summarize my open tasks" -to telegram:123
     ada schedule add -name check -spec "every 2h" -timeout 3m -script -- my-check --brief
+    ada schedule add -name fetch -spec "every 1h" -host api.example.com -script -- fetch-report
     ada schedule list
     ada schedule disable ID
     ada schedule enable ID
@@ -56,6 +57,9 @@ run or audit the script.
 
 Use `-config FILE` after `schedule` or its subcommand. Add prints the job ID.
 Place Ada's options before `--`. Everything after it belongs to the script.
+`-host` (repeat it, at most 32) lists the hosts a script job may reach over HTTPS
+when it runs in a container with `isolation.egress` set; anywhere else a job that
+lists hosts is refused. See [Security](security.md#isolation).
 `run ID` runs once immediately, even for a disabled job, and prints the result
 locally. It needs the same exclusive writer lock as serve or chat.
 
