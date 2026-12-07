@@ -54,7 +54,7 @@ type accountFixture struct {
 
 func prepareFixture(t *testing.T) *accountFixture {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
+	dir, err := finalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestPrepareAccountStartsTheGateThroughTheLauncher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if self, err = filepath.EvalSymlinks(self); err != nil {
+	if self, err = finalPath(self); err != nil {
 		t.Fatal(err)
 	}
 	if run, err = f.s.PrepareAccount(f.host, []string{f.private}, nil); err != nil {
@@ -183,16 +183,16 @@ func TestPrepareAccountRefusals(t *testing.T) {
 		"the gate cannot be run":           {func(f *accountFixture) { f.acct.rights[f.gate] = rightList }, "cannot read " + "THE-GATE"},
 		"the policy cannot be read":        {func(f *accountFixture) { f.acct.rights[f.policy] = 0 }, "cannot read " + "THE-POLICY"},
 		"a folder above work is renamable": {func(f *accountFixture) { f.acct.rights[filepath.Dir(f.work)] = readFolder | rightDelete }, "above it"},
-		"a junction above the gate": {func(f *accountFixture) {
-			f.host.Path = filepath.Join(junction(f, filepath.Dir(f.gate)), "adanext-exec.exe")
-		}, "is a junction"},
-		"a junction above the policy": {func(f *accountFixture) {
-			f.host.Policy = filepath.Join(junction(f, filepath.Dir(f.policy)), "policy.json")
-		}, "is a junction"},
-		"a junction as the work folder":    {func(f *accountFixture) { f.s.Work = junction(f, f.work) }, "is a junction"},
-		"Ada's data behind a junction":     {func(f *accountFixture) { f.private = junction(f, f.private); f.acct.rights[f.private] = rightList }, "can reach"},
+		"Ada's data behind a junction":     {func(f *accountFixture) { f.acct.rights[f.private] = rightList; f.private = junction(f, f.private) }, "can reach"},
 		"a logon Windows filtered":         {func(f *accountFixture) { f.acct.filtered = true }, "must be a standard account"},
-		"a link through a junction":        {func(f *accountFixture) { f.host.Policy = linkThroughJunction(f) }, "is a junction"},
+		"the gate's real folder is open": {func(f *accountFixture) {
+			f.acct.rights[filepath.Dir(f.gate)] |= rightAddFile
+			f.host.Path = filepath.Join(junction(f, filepath.Dir(f.gate)), "adanext-exec.exe")
+		}, "can change " + "PARENT-OF-GATE"},
+		"the real work folder is open": {func(f *accountFixture) {
+			f.acct.rights[f.work] |= rightAddFile
+			f.s.Work = junction(f, f.work)
+		}, "isolation.write is off"},
 		"a missing gate":                   {func(f *accountFixture) { f.host.Path = filepath.Join(f.dir, "none.exe") }, "adanext-exec is required"},
 		"a missing policy":                 {func(f *accountFixture) { f.host.Policy = filepath.Join(f.dir, "none.json") }, "isolation.mode user"},
 		"a missing launcher":               {func(f *accountFixture) { f.s.Launcher = filepath.Join(f.dir, "none.exe") }, "isolation.mode user"},
@@ -217,8 +217,19 @@ func TestPrepareAccountRefusals(t *testing.T) {
 		"a file in it can be written":      {func(f *accountFixture) { f.acct.rights[inWork(f)] = 0x120089 | rightAddFile }, "can still write in isolation.work"},
 		"a folder in it can be written":    {func(f *accountFixture) { f.acct.rights[filepath.Dir(inWork(f))] = readFolder | rightAddFolder }, "can still write in isolation.work"},
 		"Ada's data can be listed":         {func(f *accountFixture) { f.acct.rights[f.private] = rightList }, "can reach"},
-		"Ada's data can be entered":        {func(f *accountFixture) { f.acct.rights[f.private] = rightEnter }, "can reach"},
-		"the profile can be read":          {func(f *accountFixture) { f.acct.rights[f.home] = readFolder }, "can reach"},
+		"Ada's data sits behind a junction the account can change": {func(f *accountFixture) {
+			f.private = junction(f, f.private)
+			f.acct.rights[f.private] = rightAddFile
+		}, "could move what it must not reach"},
+		"the folder above Ada's data can be emptied": {func(f *accountFixture) {
+			f.private = filepath.Join(f.dir, "kept", "data")
+			if err := os.MkdirAll(f.private, 0o755); err != nil {
+				panic(err)
+			}
+			f.acct.rights[filepath.Dir(f.private)] = readFolder | rightDeleteChild
+		}, "could move what it must not reach"},
+		"Ada's data can be entered": {func(f *accountFixture) { f.acct.rights[f.private] = rightEnter }, "can reach"},
+		"the profile can be read":   {func(f *accountFixture) { f.acct.rights[f.home] = readFolder }, "can reach"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := prepareFixture(t)
@@ -237,28 +248,62 @@ func TestPrepareAccountRefusals(t *testing.T) {
 
 // junction makes one to target, which needs no privilege, and returns its path.
 func junction(f *accountFixture, target string) string {
-	path := filepath.Join(f.dir, "junction")
+	path := filepath.Join(f.dir, "junction-"+filepath.Base(target))
 	if out, err := exec.Command("cmd.exe", "/c", "mklink", "/J", path, target).CombinedOutput(); err != nil {
 		panic(fmt.Sprintf("mklink: %v: %s", err, out))
 	}
 	return path
 }
 
-// linkThroughJunction is a link to the policy by a path that goes through a junction.
-func linkThroughJunction(f *accountFixture) string {
-	link := filepath.Join(f.dir, "policy-link.json")
-	if err := os.Symlink(filepath.Join(junction(f, filepath.Dir(f.policy)), "policy.json"), link); err != nil {
-		// This user may not make links: a junction alone is refused the same way.
-		return filepath.Join(f.dir, "junction", "policy.json")
+// A folder moved to another drive and linked back is checked, and run, where it really is.
+func TestPrepareAccountFollowsJunctions(t *testing.T) {
+	f := prepareFixture(t)
+	f.host.Path = filepath.Join(junction(f, filepath.Dir(f.gate)), "adanext-exec.exe")
+	f.host.Policy = filepath.Join(junction(f, filepath.Dir(f.policy)), "policy.json")
+	f.s.Work = junction(f, f.work)
+	run, err := f.s.PrepareAccount(f.host, []string{junction(f, f.private)}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return link
+	if run.Gate.Path != f.gate || run.Gate.Policy != f.policy || run.Work != f.work {
+		t.Fatalf("the run names %q, %q and %q, want the real %q, %q and %q", run.Gate.Path, run.Gate.Policy, run.Work, f.gate, f.policy, f.work)
+	}
 }
 
-// A data folder moved to another drive and linked back is judged by where it leads.
-func TestPrepareAccountFollowsAJunctionToAdasData(t *testing.T) {
-	f := prepareFixture(t)
-	if _, err := f.s.PrepareAccount(f.host, []string{junction(f, f.private)}, nil); err != nil {
+func TestFinalPath(t *testing.T) {
+	dir, err := finalPath(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
+	}
+	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "moved")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "file.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+	for path, want := range map[string]string{
+		link:                                   target,
+		filepath.Join(link, "file.txt"):        filepath.Join(target, "file.txt"),
+		strings.ToUpper(target):                target,
+		filepath.Join(target, ".", "file.txt"): filepath.Join(target, "file.txt"),
+	} {
+		if got, err := finalPath(path); err != nil || got != want {
+			t.Errorf("finalPath(%s) = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if got, err := finalPath(filepath.Join(dir, "none")); err == nil {
+		t.Errorf("a missing file leads to %q", got)
+	}
+	long := filepath.Join(dir, strings.Repeat("a", 120), strings.Repeat("b", 120), strings.Repeat("c", 120))
+	if err := os.MkdirAll(long, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := finalPath(long); err != nil || got != long {
+		t.Errorf("a path %d characters long leads to %q, %v", len(long), got, err)
 	}
 }
 
@@ -275,9 +320,14 @@ func TestPrepareAccountNamesRealPaths(t *testing.T) {
 		t.Skip("this user may not make links:", err)
 	}
 	f.host.Path = filepath.Join(link, "adanext-exec.exe")
+	// A link to the policy by a path that goes through a junction.
+	f.host.Policy = filepath.Join(f.dir, "policy-link.json")
+	if err := os.Symlink(filepath.Join(junction(f, filepath.Dir(f.policy)), "policy.json"), f.host.Policy); err != nil {
+		t.Fatal(err)
+	}
 	run, err := f.s.PrepareAccount(f.host, []string{f.private}, nil)
-	if err != nil || run.Gate.Path != f.gate {
-		t.Fatalf("the gate is %+v, %v, want its real path %q", run, err, f.gate)
+	if err != nil || run.Gate.Path != f.gate || run.Gate.Policy != f.policy {
+		t.Fatalf("the gate is %+v, %v, want the real paths %q and %q", run, err, f.gate, f.policy)
 	}
 }
 
@@ -331,6 +381,13 @@ func TestMaskReadsWhatWindowsGrants(t *testing.T) {
 	if _, err := tok.mask(filepath.Join(dir, "none")); err == nil {
 		t.Fatal("a missing file has a mask")
 	}
+	long := filepath.Join(dir, strings.Repeat("a", 120), strings.Repeat("b", 120), strings.Repeat("c", 120))
+	if err := os.MkdirAll(long, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := tok.mask(long); err != nil || m&rightList == 0 {
+		t.Fatalf("mask of a path %d characters long = %#x, %v", len(long), m, err)
+	}
 	// An access list that lets everyone read and nothing else: the owner may still reset it, no more.
 	out, err := exec.Command("icacls.exe", file, "/inheritance:r", "/grant:r", "*S-1-1-0:(R)").CombinedOutput()
 	if err != nil {
@@ -338,19 +395,34 @@ func TestMaskReadsWhatWindowsGrants(t *testing.T) {
 	}
 	// Inherited access again, so the test's folder can be removed.
 	t.Cleanup(func() { exec.Command("icacls.exe", file, "/reset").Run() })
-	m, err := tok.mask(file)
+	who, owner := reach(tok), true
+	if groups, _ := tok.groups(); slices.Contains(groups, "S-1-5-32-544") {
+		if filtered, _ := tok.limited(); !filtered {
+			// A hosted runner's administrator is granted every right on the file whatever its list
+			// says: there the test's standard account is asked instead.
+			account := os.Getenv("ADA_TEST_ACCOUNT")
+			if account == "" {
+				t.Skip("this user is an administrator, and no standard account is set up to ask instead")
+			}
+			password, err := readPassword(account)
+			if err != nil {
+				t.Fatal(err)
+			}
+			acct, err := logon(account, password)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer acct.Close()
+			who, owner = acct, false
+		}
+	}
+	m, err := who.mask(file)
 	if err != nil || m&rightList == 0 || m&(rightAddFile|rightAddFolder|rightDelete) != 0 {
-		t.Fatalf("mask of a read-only file = %#x, %v", m, err)
+		list, _ := exec.Command("icacls.exe", file).CombinedOutput()
+		t.Fatalf("mask of a read-only file = %#x, %v; access list %s", m, err, list)
 	}
-	if m&rightSetAccess == 0 {
-		t.Fatalf("mask %#x leaves out the owner's right to set the access list", m)
-	}
-	long := filepath.Join(dir, strings.Repeat("a", 120), strings.Repeat("b", 120), strings.Repeat("c", 120))
-	if err := os.MkdirAll(long, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if m, err := tok.mask(long); err != nil || m&rightList == 0 {
-		t.Fatalf("mask of a path %d characters long = %#x, %v", len(long), m, err)
+	if owner != (m&rightSetAccess != 0) {
+		t.Fatalf("mask %#x, want the right to set the access list for the owner and for no one else", m)
 	}
 }
 
@@ -395,6 +467,18 @@ func TestPrivateDesktopRunsAProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The station outlives the test, for as long as this user stays logged on: leave it as it is
+	// now, with this user let in.
+	before, err := accessList(handles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	station0 := handles[0]
+	t.Cleanup(func() {
+		if err := setAccessList(station0, before); err != nil {
+			t.Errorf("put the station's access list back: %v", err)
+		}
+	})
 	// A second job of the session finds the station there and must leave its access list alone.
 	again, more, err := privateDesktop(own, own)
 	handles = append(handles, more...)
@@ -402,10 +486,17 @@ func TestPrivateDesktopRunsAProgram(t *testing.T) {
 		// The same process, so the same desktop name: opened, not made anew.
 		t.Fatalf("a second desktop: %q, %v, want %q again", again, err, name)
 	}
-	// Another account's job is added to the list, once; an account that exists nowhere will do.
-	for range 2 {
-		if err := letIn(handles[0], "S-1-5-21-1-2-3-2000"); err != nil {
-			t.Fatalf("let a second account in: %v", err)
+	// Another account's job is added to both lists, once; an account that exists nowhere will do.
+	const other = "S-1-5-21-1-2-3-2000"
+	for _, object := range handles[:2] {
+		for range 2 {
+			if err := letIn(object, other); err != nil {
+				t.Fatalf("let a second account in: %v", err)
+			}
+		}
+		list, err := accessList(object)
+		if err != nil || entriesFor(list, other) != 1 || entriesFor(list, own) == 0 {
+			t.Fatalf("access list %q, %v, want the user's entry kept and one for the second account", list, err)
 		}
 	}
 	if _, more, err = privateDesktop(own, own); err != nil {
@@ -436,6 +527,41 @@ func TestPrivateDesktopRunsAProgram(t *testing.T) {
 	}
 }
 
+func TestWithEntry(t *testing.T) {
+	const sid = "S-1-5-21-1-2-3-2000"
+	for list, want := range map[string]string{
+		"D:(A;;GA;;;SY)":       "D:(A;;GA;;;SY)(A;;GA;;;" + sid + ")",
+		"D:P(A;;0xf037f;;;SY)": "D:P(A;;0xf037f;;;SY)(A;;GA;;;" + sid + ")",
+		"D:AI(A;ID;GA;;;SY)":   "D:AI(A;ID;GA;;;SY)(A;;GA;;;" + sid + ")",
+		"D:":                   "D:(A;;GA;;;" + sid + ")",
+		// Already there with its rights spelled out, as Windows stores them.
+		"D:(A;;0xf037f;;;" + sid + ")(A;;GA;;;SY)":        "",
+		"D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;" + sid + ")": "",
+		// Named by the short name Windows writes for a well-known account.
+		"D:(A;;0xf037f;;;BA)(A;;GA;;;SY)@S-1-5-32-544": "",
+		"D:(A;;GA;;;BA)@S-1-5-18":                      "D:(A;;GA;;;BA)(A;;GA;;;S-1-5-18)",
+		"D:PNO_ACCESS_CONTROL":                         "",
+		// An entry that refuses the account is left to refuse it.
+		"D:(D;;GA;;;" + sid + ")(A;;GA;;;SY)": "",
+		// No list at all, open to everyone; and no access list in the text.
+		"D:NO_ACCESS_CONTROL": "",
+		"":                    "",
+		"O:SYG:SY":            "",
+	} {
+		sid := sid
+		if l, other, ok := strings.Cut(list, "@"); ok {
+			list, sid = l, other
+		}
+		got, changed := withEntry(list, sid)
+		if want == "" {
+			want = list
+		}
+		if got != want || changed != (got != list) {
+			t.Errorf("withEntry(%q) = %q, %v, want %q", list, got, changed, want)
+		}
+	}
+}
+
 func TestLongPath(t *testing.T) {
 	long := `C:\` + strings.Repeat("a", 250)
 	for in, want := range map[string]string{
@@ -462,6 +588,10 @@ func TestPasswordAndLauncherRefuseBadArguments(t *testing.T) {
 	}
 	if err := StorePassword("ada-test-none", ""); err == nil {
 		t.Error("kept an empty password")
+	}
+	long := []string{"ada-work", "--", "gate.exe", strings.Repeat("a", lineLimit)}
+	if _, err := runAs(long); err == nil || !strings.Contains(err.Error(), "put the work in a script file") {
+		t.Errorf("a command too long for the logon call: %v", err)
 	}
 	for _, args := range [][]string{nil, {"ada-work"}, {"ada-work", "--"}, {"ada-work", "gate.exe", "run"}, {"-x", "--", "gate.exe"}} {
 		if _, err := runAs(args); err == nil || !strings.Contains(err.Error(), "usage") {

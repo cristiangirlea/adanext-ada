@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -30,6 +31,7 @@ var (
 	procResumeThread             = kernel32.NewProc("ResumeThread")
 	procSetHandleInformation     = kernel32.NewProc("SetHandleInformation")
 	procLocalFree                = kernel32.NewProc("LocalFree")
+	procGetFinalPathNameByHandle = kernel32.NewProc("GetFinalPathNameByHandleW")
 	procDescriptorFromString     = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 	procCreateWindowStationW     = user32.NewProc("CreateWindowStationW")
 	procGetProcessWindowStation  = user32.NewProc("GetProcessWindowStation")
@@ -162,6 +164,42 @@ func logon(account, password string) (*token, error) {
 func (t *token) Close() {
 	syscall.CloseHandle(t.client)
 	syscall.CloseHandle(t.primary)
+}
+
+// finalPath asks Windows where path leads once every link, junction and mounted folder on the way
+// is followed: the file's own drive path.
+func finalPath(path string) (string, error) {
+	name, err := syscall.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return "", err
+	}
+	// No access asked for, only the name; the flag lets a folder be opened too.
+	const backupSemantics = 0x02000000
+	h, err := syscall.CreateFile(name, 0, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil,
+		syscall.OPEN_EXISTING, backupSemantics, 0)
+	if err != nil {
+		return "", &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer syscall.CloseHandle(h)
+	buf := make([]uint16, 512)
+	for {
+		n, _, err := procGetFinalPathNameByHandle.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
+		if n == 0 {
+			return "", &os.PathError{Op: "resolve", Path: path, Err: err}
+		}
+		if int(n) < len(buf) {
+			break
+		}
+		buf = make([]uint16, n+1)
+	}
+	final := syscall.UTF16ToString(buf)
+	switch {
+	case strings.HasPrefix(final, `\\?\UNC\`):
+		return `\\` + final[8:], nil
+	case strings.HasPrefix(final, `\\?\`) && len(final) > 6 && final[5] == ':':
+		return final[4:], nil
+	}
+	return "", fmt.Errorf("%s leads to %s, which has no drive path", path, final)
 }
 
 // longPath lets the security calls take paths past the old 260-character limit.
@@ -373,43 +411,90 @@ func privateDesktop(accountSID, ownSID string) (name string, handles []uintptr, 
 		return "", handles, fmt.Errorf("create a desktop for the account: %w", derr)
 	}
 	handles = append(handles, desktop)
+	// One this process already made, for another account's job, is opened as it is.
+	if err := letIn(desktop, accountSID); err != nil {
+		return "", handles, fmt.Errorf("let the account onto its desktop: %w", err)
+	}
 	return syscall.UTF16ToString(stationName[:]) + `\` + desktopName, handles, nil
 }
 
-// letIn adds the account to a window station's access list when it is not there yet, leaving every
-// other entry as it was.
-func letIn(station uintptr, accountSID string) error {
-	accessList := uint32(4)
+// accessList reads a window station's or desktop's access list as text.
+func accessList(object uintptr) (string, error) {
+	which := uint32(4)
 	var need uint32
-	procGetUserObjectSecurity.Call(station, uintptr(unsafe.Pointer(&accessList)), 0, 0, uintptr(unsafe.Pointer(&need)))
+	procGetUserObjectSecurity.Call(object, uintptr(unsafe.Pointer(&which)), 0, 0, uintptr(unsafe.Pointer(&need)))
 	if need == 0 {
 		need = 1
 	}
 	current := make([]byte, need)
-	if r, _, err := procGetUserObjectSecurity.Call(station, uintptr(unsafe.Pointer(&accessList)), uintptr(unsafe.Pointer(&current[0])), uintptr(need), uintptr(unsafe.Pointer(&need))); r == 0 {
-		return err
+	if r, _, err := procGetUserObjectSecurity.Call(object, uintptr(unsafe.Pointer(&which)), uintptr(unsafe.Pointer(&current[0])), uintptr(need), uintptr(unsafe.Pointer(&need))); r == 0 {
+		return "", err
 	}
 	var text *uint16
-	if r, _, err := procDescriptorToString.Call(uintptr(unsafe.Pointer(&current[0])), 1, uintptr(accessList), uintptr(unsafe.Pointer(&text)), 0); r == 0 {
+	if r, _, err := procDescriptorToString.Call(uintptr(unsafe.Pointer(&current[0])), 1, uintptr(which), uintptr(unsafe.Pointer(&text)), 0); r == 0 {
+		return "", err
+	}
+	defer procLocalFree.Call(uintptr(unsafe.Pointer(text)))
+	return utf16String(text), nil
+}
+
+var entryFor = regexp.MustCompile(`;([^;()]+)\)`)
+
+// entriesFor counts the entries of list that name sid. Windows writes a well-known account by a
+// short name of two letters, as it does the built-in administrator, so names are compared as SIDs.
+func entriesFor(list, sid string) int {
+	n := 0
+	for _, m := range entryFor.FindAllStringSubmatch(list, -1) {
+		named := m[1]
+		if s, err := syscall.StringToSid(named); err == nil {
+			if text, err := s.String(); err == nil {
+				named = text
+			}
+		}
+		if strings.EqualFold(named, sid) {
+			n++
+		}
+	}
+	return n
+}
+
+// withEntry returns list with full access for sid added, and false when list already names sid
+// (Windows stores the rights spelled out, and an entry that refuses sid is left to refuse) or has
+// no entries to add to, as one open to everyone has.
+func withEntry(list, sid string) (string, bool) {
+	if !strings.HasPrefix(list, "D:") || strings.Contains(list, "NO_ACCESS_CONTROL") || entriesFor(list, sid) > 0 {
+		return list, false
+	}
+	return list + "(A;;GA;;;" + sid + ")", true
+}
+
+// letIn adds the account to a window station's or desktop's access list when it is not there yet,
+// leaving every other entry as it was.
+func letIn(object uintptr, accountSID string) error {
+	list, err := accessList(object)
+	if err != nil {
 		return err
 	}
-	list := utf16String(text)
-	procLocalFree.Call(uintptr(unsafe.Pointer(text)))
-	entry := "(A;;GA;;;" + accountSID + ")"
-	if strings.Contains(list, entry) || !strings.HasPrefix(list, "D:") {
-		// Already let in; or a station with no access list, which is open to everyone as it is.
+	list, changed := withEntry(list, accountSID)
+	if !changed {
 		return nil
 	}
-	wider, err := syscall.UTF16PtrFromString(list + entry)
+	return setAccessList(object, list)
+}
+
+// setAccessList gives a window station or desktop the access list that text describes.
+func setAccessList(object uintptr, text string) error {
+	list, err := syscall.UTF16PtrFromString(text)
 	if err != nil {
 		return err
 	}
 	var descriptor uintptr
-	if r, _, err := procDescriptorFromString.Call(uintptr(unsafe.Pointer(wider)), 1, uintptr(unsafe.Pointer(&descriptor)), 0); r == 0 {
+	if r, _, err := procDescriptorFromString.Call(uintptr(unsafe.Pointer(list)), 1, uintptr(unsafe.Pointer(&descriptor)), 0); r == 0 {
 		return err
 	}
 	defer procLocalFree.Call(descriptor)
-	if r, _, err := procSetUserObjectSecurity.Call(station, uintptr(unsafe.Pointer(&accessList)), descriptor); r == 0 {
+	which := uint32(4)
+	if r, _, err := procSetUserObjectSecurity.Call(object, uintptr(unsafe.Pointer(&which)), descriptor); r == 0 {
 		return err
 	}
 	return nil
@@ -443,24 +528,30 @@ func RunAs(args []string) int {
 	return code
 }
 
+// lineLimit is the longest command line the logon call takes, with its ending zero.
+const lineLimit = 1024
+
 func runAs(args []string) (int, error) {
 	if len(args) < 3 || args[1] != "--" || !accountName.MatchString(args[0]) {
 		return 0, fmt.Errorf("usage: ACCOUNT -- PROGRAM [ARGUMENT...]")
 	}
 	account, argv := args[0], args[2:]
-	password, err := readPassword(account)
-	if err != nil {
-		return 0, err
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return 0, err
-	}
 	parts := make([]string, len(argv))
 	for i, a := range argv {
 		parts[i] = syscall.EscapeArg(a)
 	}
 	line, err := syscall.UTF16FromString(strings.Join(parts, " "))
+	if err != nil {
+		return 0, err
+	}
+	if len(line) > lineLimit {
+		return 0, fmt.Errorf("the command is %d characters with the gate's own, and Windows starts at most %d as another account; put the work in a script file and run that", len(line)-1, lineLimit-1)
+	}
+	password, err := readPassword(account)
+	if err != nil {
+		return 0, err
+	}
+	dir, err := os.Getwd()
 	if err != nil {
 		return 0, err
 	}

@@ -31,6 +31,7 @@ var (
 	keptPassword = readPassword
 	logonAccount = func(account, password string) (reach, error) { return logon(account, password) }
 	ownUser      = currentUser
+	resolve      = finalPath
 )
 
 // File rights; a folder's adding of files and folders share their bits with a file's writing.
@@ -60,33 +61,26 @@ var tooMuch = map[string]string{
 // (backup, restore, take ownership, debug) or past the account itself.
 var harmless = []string{"SeChangeNotifyPrivilege", "SeIncreaseWorkingSetPrivilege", "SeShutdownPrivilege", "SeUndockPrivilege", "SeTimeZonePrivilege"}
 
-// realPath resolves links and then refuses a junction or other redirection left on the way, which
-// EvalSymlinks does not follow: the access checks would read its target, and whoever can change
-// the redirection chooses the target.
+// realPath is where path leads once Windows has followed every link, junction and mounted folder
+// on the way. The access checks read a redirection's own access list, not its target's, and
+// whoever can change the redirection chooses the target: so the final path is what is checked,
+// folder by folder, and what runs.
 func realPath(path string) (string, error) {
-	redirected := func(path string) error {
-		for _, p := range parents(path) {
-			// One that is not there is EvalSymlinks' to report.
-			if fi, err := os.Lstat(p); err == nil && fi.Mode()&fs.ModeIrregular != 0 {
-				return fmt.Errorf("%s is a junction, a mounted volume or another redirection, which Ada does not check through", p)
-			}
-		}
-		return nil
-	}
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
-	// Before the links: EvalSymlinks does not find a file behind a junction at all.
-	if err := redirected(path); err != nil {
-		return "", err
-	}
-	real, err := filepath.EvalSymlinks(path)
+	real, err := resolve(path)
 	if err != nil {
 		return "", err
 	}
-	// And after: a link may lead through one.
-	return real, redirected(real)
+	for _, p := range parents(real) {
+		// None is left on a final path; one that turns up was put there since.
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return "", fmt.Errorf("%s is still a link, a junction or a mounted folder once Windows has followed the path; a volume mounted there needs a drive letter", p)
+		}
+	}
+	return real, nil
 }
 
 // PrepareAccount returns the gate for one run as the low-privilege account: every gate call is
@@ -158,12 +152,36 @@ func (s Settings) PrepareAccount(host execgate.Gate, private []string, without [
 		return nil, fmt.Errorf("isolation.mode user: find the profile to keep the account out of: %w", err)
 	}
 	for _, path := range append(slices.Clone(private), home) {
-		// Asked of the path as it is: Windows follows a link or a junction, as for a data folder
-		// moved to another drive, to the folder it leads to, and no right there is what counts.
-		if m, err := acct.mask(path); err != nil {
+		// A data folder moved to another drive and linked back is judged where it really is.
+		real, err := realPath(path)
+		if err != nil {
+			return nil, fmt.Errorf("isolation.mode user: %w", err)
+		}
+		if m, err := acct.mask(real); err != nil {
 			return nil, fmt.Errorf("isolation.mode user: %w", err)
 		} else if m != 0 {
 			return nil, fmt.Errorf("isolation.mode user: the account %s can reach %s; take away its access first", s.Account, path)
+		}
+		// Ada goes on using the path as it is named: the account must not be able to lead it elsewhere.
+		named, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("isolation.mode user: %w", err)
+		}
+		all := parents(named)
+		for i, p := range all {
+			bad := uint32(swaps)
+			switch {
+			case i == len(all)-1:
+				// The name itself, which may be a junction: its own access list is what is read.
+				bad = changes
+			case i > 0:
+				bad |= rightDelete
+			}
+			if m, err := acct.mask(p); err != nil {
+				return nil, fmt.Errorf("isolation.mode user: %w", err)
+			} else if m&bad != 0 {
+				return nil, fmt.Errorf("isolation.mode user: the work could move what it must not reach: the account %s can change %s", s.Account, p)
+			}
 		}
 	}
 	// The launcher runs as the user and needs the system's variables; the work gets the account's own.

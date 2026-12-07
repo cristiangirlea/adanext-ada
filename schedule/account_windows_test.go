@@ -49,7 +49,10 @@ func TestScriptAsARealAccountOnWindows(t *testing.T) {
 		return script(timeout, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", text)
 	}
 	t.Setenv("ADA_TEST_OWNERS_VARIABLE", "the user's own")
-	run, err := r.RunLocal(context.Background(), shell(2*time.Minute, `$ErrorActionPreference = 'Stop'
+	// In a file: Windows starts at most 1023 characters of command as another account.
+	check := filepath.Join(work, "check.ps1")
+	t.Cleanup(func() { os.Remove(check) })
+	if err := os.WriteFile(check, []byte(`$ErrorActionPreference = 'Stop'
 if ([Environment]::UserName -ne '`+name+`') { 'runs as ' + [Environment]::UserName; exit 11 }
 if ((Get-Location).Path -ne '`+work+`') { 'starts in ' + (Get-Location).Path; exit 12 }
 if ($env:ADA_TEST_OWNERS_VARIABLE -or $env:ADA_TEST_ACCOUNT) { exit 13 }
@@ -59,9 +62,17 @@ try { Set-Content -LiteralPath '`+policy+`' -Value x; exit 16 } catch { }
 try { Set-Content -LiteralPath '`+gate+`' -Value x; exit 17 } catch { }
 try { Set-Content -LiteralPath '`+filepath.Join(filepath.Dir(policy), "other.json")+`' -Value x; exit 18 } catch { }
 try { Remove-Item -LiteralPath '`+policy+`'; exit 19 } catch { }
-'all-held'`).ID)
+'all-held'`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run, err := r.RunLocal(context.Background(), script(2*time.Minute, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "check.ps1").ID)
 	if err != nil || run.Status != "exit 0" || !strings.Contains(run.Output, "all-held") {
 		t.Fatalf("isolation did not hold: %+v, %v", run, err)
+	}
+	// A command longer than that is refused in words, and nothing starts.
+	run, err = r.RunLocal(context.Background(), script(time.Minute, "cmd.exe", "/c", "echo "+strings.Repeat("a", 1100)).ID)
+	if err != nil || run.Status == "exit 0" || !strings.Contains(run.Output, "put the work in a script file") {
+		t.Fatalf("a command too long to start as the account: %+v, %v", run, err)
 	}
 	run, err = r.RunLocal(context.Background(), script(time.Minute, "cmd.exe", "/c", "echo refuse-me").ID)
 	if err != nil || run.Status != "refused" || !strings.Contains(run.Output, "ada-test-refuse") {
@@ -116,7 +127,7 @@ try { Remove-Item -LiteralPath '`+policy+`'; exit 19 } catch { }
 	r.Isolation.Work = filepath.Join(filepath.Dir(work), "work-write")
 	left := filepath.Join(r.Isolation.Work, "left.txt")
 	t.Cleanup(func() { os.Remove(left) })
-	run, err = r.RunLocal(context.Background(), script(time.Minute, "cmd.exe", "/c", "echo written> left.txt").ID)
+	run, err = r.RunLocal(context.Background(), shell(time.Minute, "Set-Content -LiteralPath left.txt -Value written").ID)
 	if data, rerr := os.ReadFile(left); err != nil || run.Status != "exit 0" || rerr != nil || !strings.Contains(string(data), "written") {
 		t.Fatalf("write on: %+v, %v; the file: %q, %v", run, err, data, rerr)
 	}

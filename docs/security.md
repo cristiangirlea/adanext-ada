@@ -206,9 +206,10 @@ rule does not name the gate's real path.
   it. An account that is yours, or in Administrators or Backup Operators, or that holds a
   privilege a standard account does not (backup, restore, take ownership, debug and the
   like), or whose logon Windows filters because an elevation would give it more, is refused.
-  So is a gate, a policy, a launcher or a work folder whose path goes through a junction or a
-  mounted volume: Ada does not check through one. Your profile and Ada's data directory may
-  sit behind one, and are judged by where it leads.
+  Every path is first resolved to where it finally leads, through links and junctions: that
+  place is what Ada checks, folder by folder, and what runs. A volume mounted at a folder needs
+  a drive letter. For your profile and Ada's data directory the path as it is named is checked
+  too: the account must not be able to change a folder or a junction on it.
 - `exec.policy` is required, as on the other systems, and the gate keeps its audit in the
   account's own profile.
 
@@ -245,6 +246,9 @@ files to it, and Ada refuses a gate in such a folder. For `write` on, give the a
 - On Windows the job that ends a script's tree holds what the script starts itself. A program
   it has Windows start for it, through the task scheduler or the management service, is not
   in the job and outlives a timeout or a cancel, still as the account.
+- On Windows a job's command, together with the gate's own arguments, can be at most 1023
+  characters: that is what Windows starts as another account. A longer one is refused; put the
+  work in a script file and run that.
 - In user mode the script runs as the same account as the gate, so it can change that account's
   audit lines, and Ada does not copy them into its data directory. The account keeps its network
   access, and can read whatever the system lets every user read.
