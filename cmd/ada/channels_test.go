@@ -29,6 +29,13 @@ import (
 	p "github.com/cristiangirlea/harness/contracts/pluginproto"
 )
 
+// How long a test waits for something it expects. The wait ends as soon as it happens, so only
+// a failing test waits it out; a busy runner can take seconds to start a plugin's program.
+const (
+	startWait = 30 * time.Second // a plugin's program starts and connects
+	eventWait = 15 * time.Second // a frame, a turn, a log line or a stored change
+)
+
 // The copied binary bridges a test-controlled fake service to the plugin pipes.
 func TestMain(m *testing.M) {
 	gatetest.Main()
@@ -201,7 +208,7 @@ func (f *fixture) startServer(serve func(context.Context) error) {
 		stop()
 		select {
 		case <-done:
-		case <-time.After(8 * time.Second):
+		case <-time.After(startWait):
 			f.t.Error("serve did not exit")
 		}
 	})
@@ -213,7 +220,7 @@ func (f *fixture) connect(name string) {
 }
 func (f *fixture) handshake() *p.Hello {
 	f.t.Helper()
-	f.listener.(*net.TCPListener).SetDeadline(time.Now().Add(8 * time.Second))
+	f.listener.(*net.TCPListener).SetDeadline(time.Now().Add(startWait))
 	c, err := f.listener.Accept()
 	if err != nil {
 		f.t.Fatal(err)
@@ -237,7 +244,7 @@ func (f *fixture) handshake() *p.Hello {
 }
 func (f *fixture) frame() any {
 	f.t.Helper()
-	f.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	f.conn.SetReadDeadline(time.Now().Add(eventWait))
 	if !f.lines.Scan() {
 		f.t.Fatalf("missing host frame: %v", f.lines.Err())
 	}
@@ -357,7 +364,7 @@ func TestChannelConversation(t *testing.T) {
 	f.ack("slow")
 	select {
 	case <-f.blocking:
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("turn did not start")
 	}
 	f.inbound("stop", "reader", "/stop", false)
@@ -429,7 +436,7 @@ func TestChannelQueueSurvivesPluginExit(t *testing.T) {
 	f.ack("hold")
 	select {
 	case <-f.blocking:
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("group turn did not start")
 	}
 	other.inbound("queued", "bob", "queued", false)
@@ -453,7 +460,7 @@ func TestChannelQueueSurvivesPluginExit(t *testing.T) {
 	f.ack("busy")
 	select {
 	case <-f.blocking:
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("turn did not start")
 	}
 	other.inbound("stop", "bob", "/stop", false)
@@ -490,7 +497,7 @@ func TestChannelRefusesWrongHandshake(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "echo") {
 			t.Fatalf("serve = %v", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("accepted wrong handshake")
 	}
 }
@@ -623,7 +630,7 @@ func TestRestartAnswersAcknowledgedTurnsOnceInOrder(t *testing.T) {
 	f.ack("one")
 	select {
 	case <-f.blocking:
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("turn did not start")
 	}
 	f.inbound("two", "reader", "second", false)
@@ -796,7 +803,7 @@ func TestRestartSkipsUnpairedSender(t *testing.T) {
 	f.ack("unfinished")
 	select {
 	case <-f.blocking:
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("turn did not start")
 	}
 	f.shutdown()
@@ -837,7 +844,7 @@ func TestTurnStorageErrorLeavesOtherChannelServing(t *testing.T) {
 	f.ack("bad")
 	select {
 	case <-f.blocking:
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("turn did not start")
 	}
 	// Fail the append after the provider returns, then let the other channel use the session.
@@ -856,7 +863,7 @@ func TestTurnStorageErrorLeavesOtherChannelServing(t *testing.T) {
 		t.Fatal(d)
 	}
 	// The failed channel itself is stopped: Ada closes its connection.
-	f.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	f.conn.SetReadDeadline(time.Now().Add(eventWait))
 	for f.lines.Scan() {
 	}
 	// EOF or a reset both mean closed; only a read timeout means it is still connected.
@@ -915,17 +922,19 @@ func TestServeCancellationKillsPluginTree(t *testing.T) {
 	f.configure(map[string]any{"name": "echo", "path": tree})
 	f.start()
 	f.connect("echo")
+	// The plugin's child is another program to start, with a wait of its own.
+	f.listener.(*net.TCPListener).SetDeadline(time.Now().Add(startWait))
 	child, err := f.listener.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer child.Close()
-	child.SetReadDeadline(time.Now().Add(5 * time.Second))
+	child.SetReadDeadline(time.Now().Add(eventWait))
 	r := bufio.NewReader(child)
 	if line, err := r.ReadString('\n'); err != nil || line != "child\n" {
 		t.Fatal(line, err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(eventWait)
 	child.SetReadDeadline(deadline)
 	f.shutdown()
 	if _, err := r.ReadByte(); err == nil || time.Now().After(deadline) {
@@ -982,7 +991,7 @@ func TestFatalChannelLeavesOtherChannelServing(t *testing.T) {
 					ready.Protocol = "v1"
 				}
 				bad.send(ready)
-				bad.conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+				bad.conn.SetReadDeadline(time.Now().Add(eventWait))
 				var timeout net.Error
 				if bad.lines.Scan() || errors.As(bad.lines.Err(), &timeout) && timeout.Timeout() {
 					t.Fatal("invalid channel remained connected", bad.lines.Err())
@@ -1011,7 +1020,7 @@ func TestFatalChannelLeavesOtherChannelServing(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "channel bad:") || !strings.Contains(err.Error(), "channel echo:") || strings.HasSuffix(fault, "-secret") && !strings.Contains(err.Error(), "hrn credential") {
 					t.Fatalf("missing fatal channel diagnostics: %v", err)
 				}
-			case <-time.After(4 * time.Second):
+			case <-time.After(eventWait):
 				t.Fatal("serve continued after both channels became fatal")
 			}
 		})
@@ -1026,7 +1035,7 @@ func (lines logLines) Write(data []byte) (int, error) {
 }
 func (lines logLines) wait(t *testing.T, part string) {
 	t.Helper()
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(eventWait)
 	for {
 		select {
 		case line := <-lines:

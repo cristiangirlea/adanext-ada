@@ -107,7 +107,7 @@ func TestChatProceedsDuringScheduledPrompt(t *testing.T) {
 	ticks <- time.Now()
 	select {
 	case <-f.blocking:
-	case <-time.After(5 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("scheduled prompt did not enter the model")
 	}
 	f.inbound("chat", "reader", "hello", false)
