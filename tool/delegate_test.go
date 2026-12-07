@@ -123,8 +123,17 @@ func runDelegateHelper() {
 	}
 	fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":"succeeded-run"}`+"\n", start.AttemptID)
 	seq := 3
+	events := []map[string]any(nil)
 	if os.Getenv("ADA_TEST_DELEGATE_EVENTS") != "" {
-		for _, e := range delegateEvents() {
+		events = delegateEvents()
+	}
+	if custom := os.Getenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS"); custom != "" {
+		if err := json.Unmarshal([]byte(custom), &events); err != nil {
+			panic(err)
+		}
+	}
+	{
+		for _, e := range events {
 			line, _ := json.Marshal(map[string]any{"v": 1, "seq": seq, "type": "event", "attempt_id": start.AttemptID, "run_id": "succeeded-run", "event": e})
 			fmt.Println(string(line))
 			seq++

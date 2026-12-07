@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -82,6 +84,89 @@ func TestDelegateReportsProgress(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("progress lacks %q:\n%s", want, all)
 		}
+	}
+}
+
+func TestDelegateProgressShowsHomeAsTilde(t *testing.T) {
+	windows := runtime.GOOS == "windows"
+	home := `C:\Users\Example`
+	if !windows {
+		home = "/home/example"
+	}
+	long := strings.Repeat("x", 130) + " "
+	cases := [][2]string{
+		{home + `/.claude/plans/note.md`, "~/.claude/plans/note.md"},
+		{strings.ReplaceAll(home, `\`, "/") + "/x and " + home, "~/x and ~"},
+		{home + "2/other", home + "2/other"},
+		{"cat '" + home + `\a b'`, `cat '~\a b'`},
+		{"cannot open " + home + ".", "cannot open ~."},
+		{home + ".old/x", home + ".old/x"},
+		{"two " + home + " " + home, "two ~ ~"},
+		{long + home + `\tailtailtail`, long + `~\tailtailtail`},
+		{"token=abc12345 at " + home, "token=[redacted] at ~"},
+	}
+	if windows {
+		cases = append(cases,
+			[2]string{`c:\users\example\notes.txt`, `~\notes.txt`},
+			[2]string{"/c/Users/Example/x", "~/x"},
+			[2]string{"/mnt/c/Users/Example/x", "~/x"},
+			[2]string{`C:\\Users\\Example\\x`, `~\\x`},
+			[2]string{"/mnt/backup/c/Users/Example/x", "/mnt/backup/c/Users/Example/x"},
+		)
+	} else {
+		cases = append(cases,
+			[2]string{"/mnt/backup" + home + "/x", "/mnt/backup" + home + "/x"},
+			[2]string{"/HOME/EXAMPLE/x", "/HOME/EXAMPLE/x"},
+		)
+	}
+	checkHomeProgress(t, home, cases)
+
+	// Quoted metacharacters, a space and non-ASCII letters.
+	odd := `C:\Users\Ștefan A.B (x)`
+	if !windows {
+		odd = "/home/Ștefan A.B (x)"
+	}
+	oddCases := [][2]string{
+		{odd + "/f", "~/f"},
+		{strings.Replace(odd, "A.B", "AXB", 1) + "/f", strings.Replace(odd, "A.B", "AXB", 1) + "/f"},
+	}
+	if windows {
+		oddCases = append(oddCases, [2]string{strings.ToLower(odd) + "/f", "~/f"})
+	}
+	checkHomeProgress(t, odd, oddCases)
+}
+
+// checkHomeProgress runs a delegation with home as the user's home folder and
+// checks that each case's tool-call text becomes the expected progress line.
+func checkHomeProgress(t *testing.T, home string, cases [][2]string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("ADA_TEST_DELEGATE", "1")
+	var lines, want []string
+	for _, c := range cases {
+		lines, want = append(lines, c[0]), append(want, c[1])
+	}
+	var events []map[string]any
+	for _, line := range lines {
+		events = append(events, map[string]any{"kind": "tool_call", "tool": "shell", "text": line})
+	}
+	raw, _ := json.Marshal(events)
+	t.Setenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS", string(raw))
+	root := t.TempDir()
+	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
+	input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
+	var got []string
+	ctx := tool.WithProgress(t.Context(), func(p tool.Progress) {
+		if !p.Start && !p.End {
+			got = append(got, strings.TrimPrefix(p.Text, "hrn shell: "))
+		}
+	})
+	if _, err := d.Run(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("progress = %q, want %q", got, want)
 	}
 }
 
