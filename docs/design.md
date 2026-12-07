@@ -79,7 +79,11 @@ Provider redirects are refused so the request stays on the configured endpoint.
   `HRN_SERVER_URL` and configured key variables; the value after
   `Authorization` (after its scheme word, such as `Basic`), `Bearer`,
   `token`, `password` and similar names; `-u user:password`; a password in
-  a URL; JSON web tokens and common access-token shapes). `hrn watch` and
+  a URL; JSON web tokens and common access-token shapes). A path that
+  starts with the user's home folder shows it as `~`, with either slash and
+  doubled separators; on Windows also in any letter case and in the
+  `/c/Users/...` and `/mnt/c/Users/...` forms. The same folder inside a longer
+  path, such as a backup copy, keeps its text. `hrn watch` and
   `hrn show <id>` still give the full record.
 - Configured MCP stdio servers must declare a `read` or `write` effect. Their tools are
   exposed as `<server>__<tool>` after initialization and discovery, with

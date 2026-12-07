@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
@@ -45,6 +48,7 @@ var (
 type runProgress struct {
 	report  func(Progress)
 	secrets []string
+	home    *regexp.Regexp
 	runID   string
 }
 
@@ -66,7 +70,68 @@ func newRunProgress(ctx context.Context, opts hrnexec.Options) *runProgress {
 	}
 	// A longer value first, so a shorter one inside it cannot leave its rest visible.
 	slices.SortFunc(p.secrets, func(a, b string) int { return len(b) - len(a) })
+	p.home = homePattern()
 	return p
+}
+
+// homePattern matches the user's home folder in any slash style, so a line
+// names "~" instead of the account. On Windows it also matches the drive as
+// /c or /mnt/c and ignores case. It is nil when there is no usable absolute
+// home or the home is a root such as "/" or `C:\`.
+func homePattern() *regexp.Regexp {
+	home, err := os.UserHomeDir()
+	home = strings.TrimRight(home, `\/`)
+	if err != nil || home == "" || strings.HasSuffix(home, ":") || !filepath.IsAbs(home) || !utf8.ValidString(home) {
+		return nil
+	}
+	parts := strings.FieldsFunc(home, func(r rune) bool { return r == '\\' || r == '/' })
+	for i, part := range parts {
+		parts[i] = regexp.QuoteMeta(part)
+	}
+	windows := runtime.GOOS == "windows"
+	if drive := parts[0]; windows && len(drive) == 2 && drive[1] == ':' {
+		letter := strings.ToLower(drive[:1])
+		parts[0] = "(?:" + drive + "|/mnt/" + letter + "|/" + letter + ")"
+	} else if strings.HasPrefix(home, "/") {
+		parts[0] = "/" + parts[0]
+	}
+	pattern := strings.Join(parts, `[\\/]+`)
+	if windows {
+		pattern = "(?i)" + pattern
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+// replaceHome swaps each whole-path match of home for "~". A match inside a
+// longer name (home2, /backup/home/x) keeps its text; a final period is not
+// part of the name.
+func replaceHome(home *regexp.Regexp, text string) string {
+	var out strings.Builder
+	last := 0
+	for _, m := range home.FindAllStringIndex(text, -1) {
+		before, _ := utf8.DecodeLastRuneInString(text[:m[0]])
+		after, size := utf8.DecodeRuneInString(text[m[1]:])
+		if after == '.' {
+			after, _ = utf8.DecodeRuneInString(text[m[1]+size:])
+		}
+		if m[0] > 0 && pathRune(before) || m[1] < len(text) && after != utf8.RuneError && pathRune(after) {
+			continue
+		}
+		out.WriteString(text[last:m[0]])
+		out.WriteString("~")
+		last = m[1]
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
+
+// pathRune reports whether r can continue a folder name.
+func pathRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.' || r == '-'
 }
 
 func (p *runProgress) event() func(hrnexec.Event) {
@@ -113,6 +178,9 @@ func (p *runProgress) clean(text string, limit int) string {
 	text = secretUserFlag.ReplaceAllString(text, "${1}${2}${3}[redacted]")
 	text = secretInURL.ReplaceAllString(text, "://[redacted]@")
 	text = secretShapes.ReplaceAllString(text, "[redacted]")
+	if p.home != nil {
+		text = replaceHome(p.home, text)
+	}
 	if end := strings.IndexAny(text, "\r\n"); end >= 0 {
 		text = text[:end]
 	}
