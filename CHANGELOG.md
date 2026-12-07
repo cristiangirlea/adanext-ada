@@ -9,6 +9,10 @@ All notable changes to this project are documented in this file. The format foll
 
 - hrn: a delegated run shows its run ID and progress while it runs, on stderr in `ada chat` and as at most four replies per run in a channel; each line is one tool call or command, with likely credentials replaced by `[redacted]` (#36)
 
+### Fixed
+
+- channels: a progress reply that leaves out exactly one step says "1 earlier step not shown" (#42)
+
 ## [0.1.1] - 2026-12-04
 
 ### Security
