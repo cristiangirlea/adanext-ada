@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - hrn: a delegated run shows its run ID and progress while it runs, on stderr in `ada chat` and as at most four replies per run in a channel; each line is one tool call or command, with likely credentials replaced by `[redacted]` (#36)
+- answers: when an answer needs a fact Ada was not given, such as a price, an address or a date, she asks for it instead of guessing; a scheduled job then sends its chat a short notice of what to add to its prompt, not the answer, and its run is recorded as `needs input` (#46)
 
 ### Fixed
 
