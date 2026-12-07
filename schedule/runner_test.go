@@ -135,6 +135,90 @@ func TestPromptRefusalSurvivesModelAnswer(t *testing.T) {
 	}
 }
 
+func TestPromptMissingFactsSendsNotice(t *testing.T) {
+	r, now := fixture(t)
+	reg := &tool.Registry{}
+	if err := reg.Add(tool.ReportMissing{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	r.Loop = &loop.Loop{Tools: reg, Provider: fakeModel(func(_ context.Context, req provider.Request) (provider.Response, error) {
+		calls++
+		if calls == 2 {
+			checkReplay(t, req.Messages)
+		}
+		return provider.Response{Content: []provider.Block{
+			{Type: "text", Text: "We open at 9."},
+			{Type: "tool_use", Name: "report_missing", ID: fmt.Sprint("ask", calls), Input: []byte(`{"facts":["opening hours"]}`)},
+		}}, nil
+	})}
+	target := Target{"one", "room"}
+	var sent []string
+	r.Deliver = func(_ context.Context, to Target, text string) error {
+		if to != target {
+			t.Fatalf("delivered to %v", to)
+		}
+		sent = append(sent, text)
+		return nil
+	}
+	job, err := r.Store.Add(Job{Name: "morning", Spec: "every 1m", Kind: "prompt", Prompt: "write the opening notice", Target: target}, *now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(time.Minute)
+	if err = r.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := r.Store.Runs(10)
+	if err != nil || len(runs) != 1 || len(sent) != 1 {
+		t.Fatalf("runs %+v, %v, sent %q", runs, err, sent)
+	}
+	run := runs[0]
+	if run.Job != job.ID || run.Status != "needs input" || !run.Delivered || run.Output != sent[0] {
+		t.Fatalf("run = %+v, sent %q", run, sent[0])
+	}
+	want := "Scheduled job \"morning\" stopped: it needs information it was not given.\n- opening hours\nAdd it to the job's prompt."
+	if sent[0] != want {
+		t.Fatalf("notice = %q, want %q", sent[0], want)
+	}
+
+	local, err := r.RunLocal(context.Background(), job.ID)
+	if err != nil || local.Status != "needs input" || local.Delivered || len(sent) != 1 || local.Output != want || calls != 2 {
+		t.Fatalf("local run = %+v, %v, sent %d, calls %d", local, err, len(sent), calls)
+	}
+
+	long, err := r.Store.Add(Job{Name: strings.Repeat("a", 63) + "é" + strings.Repeat("b", 500), Spec: "every 1m", Kind: "prompt", Prompt: "p"}, *now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err = r.RunLocal(context.Background(), long.ID)
+	wantName := "Scheduled job \"" + strings.Repeat("a", 63) + "...\" (" + long.ID + ") stopped:"
+	if err != nil || !strings.HasPrefix(local.Output, wantName) {
+		t.Fatalf("long name notice = %q, %v", local.Output, err)
+	}
+}
+
+// checkReplay reads the first run's saved exchange back as the second run's history.
+func checkReplay(t *testing.T, messages []provider.Message) {
+	t.Helper()
+	question := "I need more information before I can answer:\n- opening hours\n"
+	if len(messages) != 5 {
+		t.Fatalf("replayed %d messages: %+v", len(messages), messages)
+	}
+	for i, m := range messages {
+		if want := []string{"user", "assistant"}[i%2]; m.Role != want {
+			t.Fatalf("message %d role %q, want %q", i, m.Role, want)
+		}
+	}
+	use, result := messages[1].Content, messages[2].Content
+	if len(use) != 2 || use[1].Type != "tool_use" || len(result) != 1 || result[0].Type != "tool_result" || result[0].ToolUseID != use[1].ID {
+		t.Fatalf("tool call and result do not pair: %+v %+v", use, result)
+	}
+	if messages[3].Text() != question || messages[4].Text() != "write the opening notice" {
+		t.Fatalf("replayed answer %q, prompt %q", messages[3].Text(), messages[4].Text())
+	}
+}
+
 type approving struct{ seen chan approval.Request }
 
 func (a approving) Ask(_ context.Context, r approval.Request) (approval.Decision, error) {

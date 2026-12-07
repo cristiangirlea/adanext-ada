@@ -30,8 +30,12 @@ func (b Budget) WithDefaults() Budget {
 	return b
 }
 
+const skippedForMissing = "Skipped: the turn stopped to ask the user for missing facts."
+
 type Loop struct {
 	StopOnApproval bool
+	// OnMissing hears the facts a turn stopped to ask for instead of guessing.
+	OnMissing func(*tool.MissingFacts)
 	provider.Provider
 	Tools     *tool.Registry
 	System    string
@@ -96,19 +100,27 @@ func (l *Loop) Turn(ctx context.Context, history []provider.Message, user string
 			stop = fmt.Sprintf("Stopped: the token budget (%d) was reached.", budget.MaxTokens)
 		}
 		var results []provider.Block
+		var asked *tool.MissingFacts
 		for _, block := range res.Content {
 			if block.Type == "tool_use" {
 				result := provider.Block{Type: "tool_result", ToolUseID: block.ID}
 				if stop != "" {
 					result.Text, result.IsError = stop, true
+					if asked != nil {
+						// The question is model text; copying it per skipped call would let one reply bloat the history.
+						result.Text = skippedForMissing
+					}
 				} else {
 					text, err := l.Tools.Run(turnCtx, block.Name, block.Input)
-					if err != nil {
+					switch {
+					case errors.As(err, &asked):
+						result.Text, stop = asked.Error(), asked.Question()
+					case err != nil:
 						result.Text, result.IsError = err.Error(), true
 						if l.StopOnApproval && errors.Is(err, tool.ErrNoApprover) {
 							stop = fmt.Sprintf("This job needs the user to do this step: %s.", block.Name)
 						}
-					} else {
+					default:
 						result.Text = text
 					}
 				}
@@ -120,6 +132,10 @@ func (l *Loop) Turn(ctx context.Context, history []provider.Message, user string
 		}
 		if turnCtx.Err() != nil {
 			return stoppedByContext(ctx, history, budget.Timeout)
+		}
+		// Told only once the turn is sure to answer with the question, never alongside a timeout.
+		if asked != nil && l.OnMissing != nil {
+			l.OnMissing(asked)
 		}
 		if stop != "" {
 			return budgetStop(stop, history)

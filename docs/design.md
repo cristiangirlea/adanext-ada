@@ -43,6 +43,16 @@ Provider redirects are refused so the request stays on the configured endpoint.
   checking each actual connection, including across redirects. It accepts
   text and JSON and strips markup, scripts and styles from HTML. The limits
   are 20 seconds, 1 MiB and five redirects.
+- `report_missing` has the `read` effect and is always available. The model
+  calls it instead of guessing a fact it was not given (a price, an address,
+  a date, a time or a name), with one to five short phrases of at most 200
+  bytes each. Ada turns line breaks into spaces and removes control and
+  invisible characters. The turn then ends: tool calls later in the same
+  reply are skipped, and the answer is `I need more information before I can
+  answer:` followed by a `- fact` line per fact, in place of any text the
+  model wrote with the call. An invalid call becomes an error result the
+  model can respond to. The tool cannot force a model to ask: a model can
+  still state a guess as a fact without calling it.
 - `delegate_to_hrn` has the `delegate` effect in readonly mode. Use it for coding work and tasks
   that need a stronger coding model. The working directory must be within
   `workspace_roots`. Ada starts `hrn exec --protocol v1`, checks the handshake

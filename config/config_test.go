@@ -207,7 +207,7 @@ func TestLoadDefaultsAndBuild(t *testing.T) {
 		t.Fatalf("loop = %+v", l)
 	}
 	specs := l.Tools.Specs()
-	if len(specs) != 2 || specs[0].Name != (tool.WebFetch{}).Spec().Name || specs[1].Name != "search_memory" {
+	if len(specs) != 3 || specs[0].Name != (tool.WebFetch{}).Spec().Name || specs[1].Name != "report_missing" || specs[2].Name != "search_memory" {
 		t.Fatalf("unexpected tools: %+v", specs)
 	}
 }
