@@ -169,6 +169,9 @@ func fakeEgress(args []string) int {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	defer stop()
+	// A test that fails to end it does not leave it holding the port for good.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	if err := (&egress.Proxy{Hosts: hosts, Log: os.Stderr}).Serve(ctx, l); err != nil {
 		return 1
 	}

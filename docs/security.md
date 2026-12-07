@@ -385,7 +385,8 @@ yet](#what-it-does-not-cover-yet).
   service listening on this computer's loopback, and `egress: gate` needs Ada to run
   unelevated, as the gate refuses to run elevated.
 - In user mode on Windows Ada ends the gate's proxy without asking it first, so a tunnel still
-  open as the job ends may lack its closed line. On macOS a gate's proxy left by an Ada that
+  open as the job ends may lack its closed line. On macOS and the other Unix systems but Linux, a
+  gate's proxy left by an Ada that
   stopped during a job runs on until it next writes, and holds the port until then; the next
   job with hosts is refused, saying so.
 - The egress proxy checks names, not what is sent: a listed host that relays traffic elsewhere,
