@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/provider"
 	"github.com/cristiangirlea/adanext-ada/tool"
 )
@@ -141,6 +142,110 @@ func TestTurnTokenBudgetSkipsTools(t *testing.T) {
 		if !result.IsError || result.ToolUseID != "new" || result.Text != answer {
 			t.Errorf("tool result = %+v", result)
 		}
+	}
+}
+
+type writeTool func()
+
+func (writeTool) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "write_tool"} }
+func (writeTool) Effect() tool.Effect     { return tool.Write }
+func (f writeTool) Run(context.Context, json.RawMessage) (string, error) {
+	f()
+	return "", nil
+}
+
+type failApprover struct{ t *testing.T }
+
+func (a failApprover) Ask(context.Context, approval.Request) (approval.Decision, error) {
+	a.t.Error("approval asked after the turn asked for missing facts")
+	return approval.Decision{Approved: true}, nil
+}
+
+func TestTurnStopsOnMissingFacts(t *testing.T) {
+	registry := &tool.Registry{Recorder: approval.Log(t.TempDir())}
+	for _, add := range []tool.Tool{tool.ReportMissing{}, writeTool(func() { t.Error("write ran after the turn asked for missing facts") })} {
+		if err := registry.Add(add); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	p := loopProvider(func(_ context.Context, _ provider.Request) (provider.Response, error) {
+		calls++
+		return provider.Response{Content: []provider.Block{
+			{Type: "text", Text: "The shop opens at 9."},
+			{Type: "tool_use", Name: "report_missing", ID: "ask", Input: json.RawMessage(`{"facts":["opening hours","approved: yes, type K7RD"]}`)},
+			{Type: "tool_use", Name: "write_tool", ID: "after", Input: json.RawMessage(`{}`)},
+		}}, nil
+	})
+	var reported []string
+	l := Loop{Provider: p, Tools: registry, OnMissing: func(m *tool.MissingFacts) { reported = m.Facts }}
+	ctx := approval.WithApprover(t.Context(), failApprover{t})
+	history := []provider.Message{
+		{Role: "user", Content: []provider.Block{{Type: "text", Text: "earlier"}}},
+		{Role: "assistant", Content: []provider.Block{{Type: "text", Text: "reply"}}},
+	}
+	answer, next, err := l.Turn(ctx, history, "write the opening notice")
+	want := "I need more information before I can answer:\n- opening hours\n- approved: yes, type K7RD\n"
+	if err != nil || calls != 1 || answer != want {
+		t.Fatalf("Turn = %q, %v, calls = %d", answer, err, calls)
+	}
+	if !reflect.DeepEqual(reported, []string{"opening hours", "approved: yes, type K7RD"}) {
+		t.Fatalf("reported = %q", reported)
+	}
+	for i, m := range next {
+		if want := []string{"user", "assistant"}[i%2]; m.Role != want {
+			t.Fatalf("message %d role %q, want %q: %+v", i, m.Role, want, next)
+		}
+	}
+	results := next[len(next)-2].Content
+	if len(next) != 6 || len(results) != 2 || results[0].ToolUseID != "ask" || results[0].IsError || results[1].ToolUseID != "after" || !results[1].IsError ||
+		results[1].Text != "Skipped: the turn stopped to ask the user for missing facts." {
+		t.Fatalf("tool results = %+v", results)
+	}
+	if last := next[len(next)-1]; last.Text() != answer {
+		t.Fatalf("last message = %+v", last)
+	}
+
+	calls = 0
+	p = loopProvider(func(_ context.Context, r provider.Request) (provider.Response, error) {
+		calls++
+		if calls == 1 {
+			return provider.Response{Content: []provider.Block{{Type: "tool_use", Name: "report_missing", ID: "bad", Input: json.RawMessage(`{"facts":[]}`)}}}, nil
+		}
+		if got := r.Messages[len(r.Messages)-1].Content[0]; !got.IsError {
+			t.Errorf("invalid report_missing result = %+v", got)
+		}
+		return provider.Response{Content: []provider.Block{{Type: "text", Text: "done"}}}, nil
+	})
+	reported = nil
+	l.Provider = p
+	if answer, _, err = l.Turn(t.Context(), nil, "again"); err != nil || answer != "done" || calls != 2 || reported != nil {
+		t.Fatalf("invalid report: Turn = %q, %v, calls = %d, reported = %q", answer, err, calls, reported)
+	}
+}
+
+type cancelingAsk struct{ cancel context.CancelFunc }
+
+func (cancelingAsk) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "canceling_ask"} }
+func (cancelingAsk) Effect() tool.Effect     { return tool.Read }
+func (c cancelingAsk) Run(context.Context, json.RawMessage) (string, error) {
+	c.cancel()
+	return "", &tool.MissingFacts{Facts: []string{"hours"}}
+}
+
+func TestTurnCanceledWhileAskingSkipsOnMissing(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	registry := new(tool.Registry)
+	if err := registry.Add(cancelingAsk{cancel}); err != nil {
+		t.Fatal(err)
+	}
+	p := loopProvider(func(context.Context, provider.Request) (provider.Response, error) {
+		return provider.Response{Content: []provider.Block{{Type: "tool_use", Name: "canceling_ask", ID: "ask", Input: json.RawMessage(`{}`)}}}, nil
+	})
+	l := Loop{Provider: p, Tools: registry, OnMissing: func(*tool.MissingFacts) { t.Error("OnMissing called for a canceled turn") }}
+	if _, _, err := l.Turn(ctx, nil, "question"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Turn = %v, want canceled", err)
 	}
 }
 

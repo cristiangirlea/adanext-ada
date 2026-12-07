@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -131,7 +132,13 @@ func (r *Runner) execute(ctx context.Context, j Job, deliver bool) (Run, error) 
 	run := Run{Job: j.ID, Started: j.LastRun, Status: "ok"}
 	var err error
 	if j.Kind == "prompt" {
-		run.Output, err = r.prompt(ctx, j)
+		var missing *tool.MissingFacts
+		run.Output, missing, err = r.prompt(ctx, j)
+		if missing != nil {
+			// The chat gets what to add to the job, never an answer built on a guess.
+			run.Status = "needs input"
+			run.Output = fmt.Sprintf("Scheduled job %s stopped: it needs information it was not given.\n%sAdd it to the job's prompt.", noticeName(j), missing.List())
+		}
 	} else {
 		run.Output, run.Status, err = r.script(ctx, j)
 	}
@@ -161,34 +168,51 @@ func (r *Runner) execute(ctx context.Context, j Job, deliver bool) (Run, error) 
 	return run, r.Store.record(run)
 }
 
-func (r *Runner) prompt(ctx context.Context, j Job) (string, error) {
+const noticeNameLimit = 64
+
+// noticeName keeps a notice to one short message however long the job's name is.
+func noticeName(j Job) string {
+	name := j.Name
+	if len(name) <= noticeNameLimit {
+		return strconv.Quote(name)
+	}
+	cut := noticeNameLimit
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return strconv.Quote(name[:cut]+"...") + " (" + j.ID + ")"
+}
+
+func (r *Runner) prompt(ctx context.Context, j Job) (string, *tool.MissingFacts, error) {
 	if r.Loop == nil {
-		return "", fmt.Errorf("scheduled prompt requires a conversation provider")
+		return "", nil, fmt.Errorf("scheduled prompt requires a conversation provider")
 	}
 	m := r.Store.Memory
 	session, err := m.OpenScheduled(r.Owner, j.ID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	history, err := m.History(session.ID, r.History)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	ctx = approval.WithApprover(approval.WithSession(memory.WithUser(ctx, r.Owner), session.ID), nil)
 	turn := *r.Loop
 	turn.MaxIterations, turn.Timeout, turn.StopOnApproval = j.Budget.MaxIterations, j.Budget.Timeout, true
+	var missing *tool.MissingFacts
+	turn.OnMissing = func(f *tool.MissingFacts) { missing = f }
 	answer, next, err := turn.Turn(ctx, history, j.Prompt)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	last := &next[len(next)-1]
 	if last.Text() != answer {
 		last.Content = []provider.Block{{Type: "text", Text: answer}}
 	}
 	if err = m.Append(session.ID, "schedule", j.ID, r.Owner, next[len(history):]...); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return answer, nil
+	return answer, missing, nil
 }
 
 type outputTail []byte

@@ -361,6 +361,9 @@ func build(s Settings, getenv func(string) string, mcpStartupTimeout time.Durati
 	if err := registry.Add(tool.WebFetch{}); err != nil {
 		return nil, err
 	}
+	if err := registry.Add(tool.ReportMissing{}); err != nil {
+		return nil, err
+	}
 	if len(s.ReadRoots) > 0 {
 		if err := registry.Add(tool.ReadFile{Roots: s.ReadRoots}); err != nil {
 			return nil, err

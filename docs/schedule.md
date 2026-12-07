@@ -24,6 +24,13 @@ step the user needs to do. To schedule a prompt from chat, approve the request
 showing its schedule, next three times, prompt and destination. A channel
 conversation can target its own chat or keep the result local.
 
+When the model calls [`report_missing`](design.md#tools-and-delegation)
+instead of guessing a fact, the run's status is `needs input`. Ada records
+and delivers a notice in place of the answer: `Scheduled job "NAME" stopped:
+it needs information it was not given.`, a `- fact` line per missing fact
+and `Add it to the job's prompt.` `ada schedule run ID` prints the notice
+and exits with an error.
+
 A script job executes the given program and arguments directly, with its
 working directory at `<data_dir>/schedule/work`. Quote arguments for your
 terminal. Ada supplies common system environment variables and excludes
