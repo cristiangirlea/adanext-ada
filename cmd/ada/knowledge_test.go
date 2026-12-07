@@ -503,7 +503,7 @@ func TestServeReviewsKnowledgeOnceForProject(t *testing.T) {
 	lines := make(logLines, 32)
 	c.startLearning(lines)
 	store := learn.Store{Memory: c.app.Store}
-	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {
+	for until := time.Now().Add(eventWait); time.Now().Before(until); {
 		items, err := store.List(c.settings.Owner, false)
 		if err != nil {
 			t.Fatal(err)
