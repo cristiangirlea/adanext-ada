@@ -247,13 +247,14 @@ func (r *Runner) script(ctx context.Context, j Job) (output, status string, err 
 	if err != nil {
 		return "", "", err
 	}
-	// Only a container's network can be held to the listed hosts; anywhere else they would mean nothing.
-	if len(j.Hosts) > 0 && (r.Isolation == nil || r.Isolation.Mode != isolation.Container) {
+	// Only isolated work can be held to the listed hosts; anywhere else they would mean nothing.
+	// A container job without egress is refused when its containers are prepared.
+	if len(j.Hosts) > 0 && (r.Isolation == nil || !r.Isolation.On() || r.Isolation.Mode == isolation.User && r.Isolation.Egress == "") {
 		mode := isolation.None
 		if r.Isolation != nil && r.Isolation.Mode != "" {
 			mode = r.Isolation.Mode
 		}
-		return "", "", fmt.Errorf("job %s lists hosts, and isolation.mode %s does not limit its network; it needs isolation.mode container with isolation.egress set", j.ID, mode)
+		return "", "", fmt.Errorf("job %s lists hosts, and isolation.mode %s does not limit its network; it needs isolation.mode container or user with isolation.egress set", j.ID, mode)
 	}
 	// A script job always starts from a schedule, so it runs isolated whenever isolation is on.
 	var interrupt func(*os.Process) error
@@ -264,6 +265,9 @@ func (r *Runner) script(ctx context.Context, j Job) (output, status string, err 
 			// The account must reach none of Ada's data, so its work folder is the setting's own.
 			if run, perr = prepareAccount(*r.Isolation, *r.Gate, []string{data}, r.WithoutEnv); perr == nil {
 				work, interrupt = run.Work, run.Interrupt
+				// The account reaches the listed hosts through a proxy on loopback, and nothing else
+				// only by the firewall rules the user set up.
+				perr = run.HoldTo(*r.Isolation, *r.Gate, state, r.WithoutEnv, j.Hosts)
 			}
 		} else {
 			run, perr = r.Isolation.Prepare(*r.Gate, work, state, r.WithoutEnv, j.Hosts)

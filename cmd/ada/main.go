@@ -234,7 +234,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		return err
 	}
 	if args[0] == "schedule" {
-		return scheduleCommand(ctx, flags.Args(), *path, out)
+		return scheduleCommand(ctx, flags.Args(), *path, out, diagnostics)
 	}
 	if args[0] == "learn" {
 		return learnCommand(ctx, flags.Args(), *path, out, diagnostics)

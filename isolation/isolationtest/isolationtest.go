@@ -6,6 +6,8 @@ package isolationtest
 import (
 	"encoding/binary"
 	"fmt"
+	"math/rand/v2"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,21 @@ import (
 	"strings"
 	"testing"
 )
+
+// FreePort is a loopback port free now, below every system's ephemeral range: a port the system
+// handed out once can be handed to another test's connection before the proxy binds it.
+func FreePort(t *testing.T) int {
+	t.Helper()
+	for range 100 {
+		port := 20000 + rand.IntN(10000)
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			l.Close()
+			return port
+		}
+	}
+	t.Fatal("no free loopback port between 20000 and 30000")
+	return 0
+}
 
 // MissingImage is an image the fake runtime cannot find, as a runtime answers for a typo.
 const MissingImage = "ada-test-missing-image"
