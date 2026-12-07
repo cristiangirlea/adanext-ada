@@ -545,6 +545,13 @@ func TestScriptContainerReachesItsHostsOnlyThroughTheProxy(t *testing.T) {
 			t.Fatalf("the proxy's arguments lack %q:\n%s", part, joined)
 		}
 	}
+	// Ada's own proxy writes no audit, so it gets no folder for one.
+	if strings.Contains(joined, "target=/var/lib/ada-gate") {
+		t.Fatalf("Ada's proxy has an audit folder:\n%s", joined)
+	}
+	if left, _ := filepath.Glob(filepath.Join(gateState(t, r), "*proxy*")); len(left) != 0 {
+		t.Fatalf("proxy folders %q", left)
+	}
 	for _, args := range calls[1:] {
 		if n := flagValues(args, "--network"); !slices.Equal(n, []string{inside}) {
 			t.Fatalf("the work's networks are %q, want only %s", n, inside)
@@ -561,6 +568,45 @@ func TestScriptContainerReachesItsHostsOnlyThroughTheProxy(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(gateState(t, r), "egress-*")); len(left) != 0 {
 		t.Fatalf("markers left: %q", left)
+	}
+}
+
+func TestScriptContainerCanUseTheGateAsItsProxy(t *testing.T) {
+	r, now, rt := containerRunner(t, gatetest.Allow)
+	r.Isolation.Egress = isolation.EgressGate
+	isolationtest.ProxyLog(t, rt, "refused \"other.example.com:443\": the job does not list this host\n")
+	j := hostsJob(t, r, *now, []string{"api.example.com", "*.example.net"}, "exit", "0")
+	run, err := r.RunLocal(context.Background(), j.ID)
+	if err != nil || run.Status != "exit 0" || !strings.Contains(run.Output, `egress proxy refused "other.example.com:443"`) {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	calls := isolationtest.Calls(t, rt, "run")
+	if len(calls) != 3 {
+		t.Fatalf("want the proxy, the handshake and the run, got %d calls", len(calls))
+	}
+	proxy := flagValues(calls[0], "--name")[0]
+	state := gateState(t, r)
+	// The gate's proxy writes its audit as the work's gate does, into a folder of its own.
+	user := "65534:65534"
+	if uid := os.Getuid(); uid > 0 {
+		user = strconv.Itoa(uid) + ":" + strconv.Itoa(os.Getgid())
+	}
+	joined := strings.Join(calls[0], "\n")
+	for _, part := range []string{"--detach", "--name\n" + proxy, "--pull\nnever", "--network\nada-out-" + strings.TrimPrefix(proxy, "ada-proxy-"),
+		"--read-only", "--cap-drop\nALL", "--security-opt\nno-new-privileges", "--pids-limit\n64", "--user\n" + user,
+		"--mount\ntype=bind,source=" + r.Gate.Path + ",target=/opt/adanext-exec/adanext-exec,readonly",
+		"--mount\ntype=bind,source=" + filepath.Join(state, proxy) + ",target=/var/lib/ada-gate\n",
+		"--entrypoint\n/opt/adanext-exec/adanext-exec\nada-test-image\negress\n--listen\n:3128\n--audit-dir\n/var/lib/ada-gate/adanext-exec/audit\n--host\napi.example.com\n--host\n*.example.net"} {
+		if !strings.Contains(joined, part) {
+			t.Fatalf("the proxy's arguments lack %q:\n%s", part, joined)
+		}
+	}
+	kept, err := os.ReadFile(filepath.Join(state, "adanext-exec", "audit", "2026-01-01.jsonl"))
+	if err != nil || !strings.Contains(string(kept), `"outcome":"listening"`) {
+		t.Fatalf("the proxy's audit was not kept: %q, %v", kept, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(state, "*proxy*")); len(left) != 0 {
+		t.Fatalf("the proxy's audit folder is left: %q", left)
 	}
 }
 
@@ -635,11 +681,18 @@ func TestScriptContainerRemovesTheNetworksOfAnUnfinishedRun(t *testing.T) {
 	}
 }
 
-// TestScriptEgressInARealContainer shows, with a real runtime, the real gate and Ada's own proxy,
+// TestScriptEgressInARealContainer shows, with a real runtime, the real gate and each proxy,
 // that a job with hosts has no way out but the proxy, and that the proxy turns away a host the job
 // does not list and a listed name that leads to the host itself. CI runs it on Linux. Nothing here
 // reaches the internet: the one listed host that resolves is localhost.
 func TestScriptEgressInARealContainer(t *testing.T) {
+	for _, egress := range []string{isolation.EgressAda, isolation.EgressGate} {
+		t.Run(egress, func(t *testing.T) { realEgress(t, egress) })
+	}
+}
+
+// realEgress runs a job that lists hosts in a real container, its proxy chosen by egress.
+func realEgress(t *testing.T, egress string) {
 	image, gate, proxy := os.Getenv("ADA_TEST_CONTAINER_IMAGE"), os.Getenv("ADA_TEST_CONTAINER_GATE"), os.Getenv("ADA_TEST_CONTAINER_PROXY")
 	if image == "" || gate == "" || proxy == "" {
 		if os.Getenv("CI") != "" && runtime.GOOS == "linux" {
@@ -654,7 +707,10 @@ func TestScriptEgressInARealContainer(t *testing.T) {
 	r, now := fixture(t)
 	r.Gate = &execgate.Gate{Path: gate, Policy: policy}
 	rt := os.Getenv("ADA_TEST_CONTAINER_RUNTIME")
-	r.Isolation = &isolation.Settings{Mode: isolation.Container, Runtime: rt, Image: image, Gate: gate, Egress: isolation.EgressAda, Proxy: proxy}
+	r.Isolation = &isolation.Settings{Mode: isolation.Container, Runtime: rt, Image: image, Gate: gate, Egress: egress}
+	if egress == isolation.EgressAda {
+		r.Isolation.Proxy = proxy
+	}
 	if rt == "" {
 		rt = "docker"
 	}
@@ -707,6 +763,26 @@ echo egress-held`
 		`egress proxy refused "localhost:443": the name resolves to no public address`} {
 		if !strings.Contains(run.Output, line) {
 			t.Fatalf("the output lacks %q:\n%s", line, run.Output)
+		}
+	}
+	if egress == isolation.EgressGate {
+		// The gate's proxy wrote a line for each connection, kept with the gate's own audit.
+		files, _ := filepath.Glob(filepath.Join(gateState(t, r), "adanext-exec", "audit", "*.jsonl"))
+		var audit strings.Builder
+		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			audit.Write(data)
+		}
+		for _, part := range []string{`"outcome":"listening"`, `"target":"other.example.invalid:443","outcome":"refused"`, `"target":"localhost:443","outcome":"refused"`} {
+			if !strings.Contains(audit.String(), part) {
+				t.Fatalf("the kept audit lacks %s:\n%s", part, audit.String())
+			}
+		}
+		if left, _ := filepath.Glob(filepath.Join(gateState(t, r), "*proxy*")); len(left) != 0 {
+			t.Fatalf("proxy folders left: %q", left)
 		}
 	}
 	for _, args := range [][]string{{"ps", "--all", "--quiet", "--filter", "name=ada-proxy-"}, {"network", "ls", "--quiet", "--filter", "name=ada-in-"}, {"network", "ls", "--quiet", "--filter", "name=ada-out-"}} {

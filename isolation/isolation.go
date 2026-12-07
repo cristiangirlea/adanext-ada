@@ -62,7 +62,8 @@ type Settings struct {
 	// Write lets the work change its work folder; by default it can only read it.
 	Write bool `json:"write"`
 	// Egress is how container work reaches the hosts its job lists: empty refuses a job that lists
-	// any, ada runs Ada's own allowlist proxy in a container of its own.
+	// any, ada runs Ada's own allowlist proxy in a container of its own, and gate runs the gate's
+	// proxy there instead, which also audits each connection.
 	Egress string `json:"egress"`
 	// Proxy is a static Linux ada the proxy's container runs; on Linux it defaults to Ada itself.
 	Proxy string `json:"proxy"`
@@ -84,8 +85,11 @@ func (s Settings) Validate() error {
 	default:
 		return fmt.Errorf("isolation.mode must be none, container or user")
 	}
-	if s.Egress != "" && s.Egress != EgressAda {
-		return fmt.Errorf("isolation.egress must be empty or %s", EgressAda)
+	if s.Egress != "" && s.Egress != EgressAda && s.Egress != EgressGate {
+		return fmt.Errorf("isolation.egress must be empty, %s or %s", EgressAda, EgressGate)
+	}
+	if s.Egress == EgressGate && s.Proxy != "" {
+		return fmt.Errorf("isolation.proxy is Ada's own proxy; with isolation.egress %s the gate (isolation.gate) is the proxy", EgressGate)
 	}
 	if err := s.egressRuntime(); err != nil {
 		return err
@@ -213,7 +217,7 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without, hosts
 		return nil, err
 	}
 	var proxy string
-	if len(hosts) > 0 {
+	if len(hosts) > 0 && s.Egress == EgressAda {
 		var err error
 		if proxy, err = s.proxyBinary(); err != nil {
 			return nil, err
@@ -274,9 +278,20 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without, hosts
 		}
 		return []string{"--mount", m}
 	}
+	// Never root inside: the gate refuses root, and so should the work. On a Linux host the files
+	// it writes keep the user's owner; elsewhere it runs as nobody.
+	user := "65534:65534"
+	if uid := os.Getuid(); uid > 0 {
+		user = strconv.Itoa(uid) + ":" + strconv.Itoa(os.Getgid())
+	}
 	network := []string{"--network", "none"}
 	if len(hosts) > 0 {
-		e, err := startEgress(rt, env, s.Image, proxy, state, hosts)
+		// Ada's proxy writes nothing and runs as nobody; the gate's writes its audit as the work does.
+		spec, as := adaProxy(proxy), "65534:65534"
+		if s.Egress == EgressGate {
+			spec, as = gateProxy(gate), user
+		}
+		e, err := startEgress(rt, env, s.Image, spec, as, state, hosts)
 		if err != nil {
 			return nil, err
 		}
@@ -292,12 +307,6 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without, hosts
 	args = append(args, network...)
 	args = append(args, mount(work, workPath, s.Write)...)
 	args = append(args, mount(gate, gatePath, false)...)
-	// Never root inside: the gate refuses root, and so should the work. On a Linux host the files
-	// it writes keep the user's owner; elsewhere it runs as nobody.
-	user := "65534:65534"
-	if uid := os.Getuid(); uid > 0 {
-		user = strconv.Itoa(uid) + ":" + strconv.Itoa(os.Getgid())
-	}
 	args = append(args, "--user", user)
 	if podman(rt) {
 		// Rootless podman shows the user's files as root's unless it keeps the user's ids.
@@ -385,6 +394,11 @@ func (r *Run) Remove() error {
 	for _, id := range ids {
 		if err := removeEgress(r.runtime, r.Env, r.state, id); err != nil {
 			errs = append(errs, fmt.Errorf("%w (tried again with the next job)", err))
+			continue
+		}
+		// The gate's proxy is gone, so its audit folder is complete; a stale one was kept above.
+		if err := r.keepAudit(egressRun{id: id}.proxy()); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -435,13 +449,19 @@ func (r *Run) keepAudit(name string) (err error) {
 		return fmt.Errorf("keep the gate's audit: %w", err)
 	}
 	budget := int64(auditLimit)
+	var cut bool
 	for _, e := range entries {
 		// Only the gate's own day files: anything else the work left there is not kept.
-		if !e.Type().IsRegular() || !auditName.MatchString(e.Name()) || budget <= 0 {
+		if !e.Type().IsRegular() || !auditName.MatchString(e.Name()) {
+			continue
+		}
+		if budget <= 0 {
+			cut = true
 			continue
 		}
 		// The script shares the gate's user in there, so a file may be any size: read only the budget.
-		data, err := readAtMost(root, "adanext-exec/audit/"+e.Name(), budget)
+		data, more, err := readAtMost(root, "adanext-exec/audit/"+e.Name(), budget)
+		cut = cut || more
 		if err != nil {
 			// One file the work made unreadable does not stop the others being kept.
 			errs = append(errs, fmt.Errorf("read the gate's audit for %s: %w", name, err))
@@ -466,6 +486,10 @@ func (r *Run) keepAudit(name string) (err error) {
 		if err != nil {
 			return fmt.Errorf("keep the gate's audit: %w", err)
 		}
+	}
+	if cut {
+		// A job can fill the folder on purpose: what was dropped is said, never silent.
+		return fmt.Errorf("the gate's audit of %s was cut at %d bytes; the rest was not kept", name, auditLimit)
 	}
 	return nil
 }
@@ -498,19 +522,25 @@ func auditEntries(root *os.Root) ([]fs.DirEntry, error) {
 	return entries, err
 }
 
-func readAtMost(root *os.Root, name string, n int64) ([]byte, error) {
+// readAtMost reads at most n bytes of a regular file under root, and says whether there was more.
+func readAtMost(root *os.Root, name string, n int64) ([]byte, bool, error) {
 	// Non-blocking, so a FIFO the work planted cannot hold the open; Stat then skips it.
 	f, err := root.OpenFile(name, os.O_RDONLY|openNonblock, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if !info.Mode().IsRegular() {
-		return nil, nil
+		return nil, false, nil
 	}
-	return io.ReadAll(io.LimitReader(f, n))
+	// One byte past the budget says whether anything was left behind.
+	data, err := io.ReadAll(io.LimitReader(f, n+1))
+	if int64(len(data)) > n {
+		return data[:n], true, err
+	}
+	return data, false, err
 }
 
 func lookRuntime(name string) (string, error) {

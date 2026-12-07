@@ -17,7 +17,8 @@ import (
 func TestValidate(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "adanext-exec")
 	ok := []Settings{{}, {Mode: None}, {Mode: Container, Image: "alpine", Gate: gate},
-		{Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda}, {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda, Proxy: gate}}
+		{Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda}, {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda, Proxy: gate},
+		{Mode: Container, Image: "alpine", Gate: gate, Egress: EgressGate}}
 	user := map[string]Settings{"not available on " + runtime.GOOS: {Mode: User, Account: "ada-work", Work: gate}}
 	if accountMode {
 		ok = append(ok, Settings{Mode: User, Account: "ada-work", Work: gate})
@@ -39,13 +40,14 @@ func TestValidate(t *testing.T) {
 		}
 	}
 	for want, s := range map[string]Settings{
-		"must be none, container": {Mode: "vm"},
-		"isolation.image":         {Mode: Container, Gate: gate},
-		"absolute path":           {Mode: Container, Image: "alpine", Gate: "adanext-exec"},
-		"must be none, contain":   {Mode: "Container"},
-		"isolation.egress must":   {Mode: Container, Image: "alpine", Gate: gate, Egress: "gate"},
-		"isolation.proxy must":    {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda, Proxy: "ada"},
-		"container only":          {Mode: User, Account: "ada-work", Work: gate, Egress: EgressAda},
+		"must be none, container":                {Mode: "vm"},
+		"isolation.image":                        {Mode: Container, Gate: gate},
+		"absolute path":                          {Mode: Container, Image: "alpine", Gate: "adanext-exec"},
+		"must be none, contain":                  {Mode: "Container"},
+		"isolation.egress must":                  {Mode: Container, Image: "alpine", Gate: gate, Egress: "squid"},
+		"the gate (isolation.gate) is the proxy": {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressGate, Proxy: gate},
+		"isolation.proxy must":                   {Mode: Container, Image: "alpine", Gate: gate, Egress: EgressAda, Proxy: "ada"},
+		"container only":                         {Mode: User, Account: "ada-work", Work: gate, Egress: EgressAda},
 	} {
 		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%+v: %v", s, err)
@@ -194,8 +196,9 @@ func TestRemoveKeepsTheAuditAndReportsFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Remove(); err != nil {
-		t.Fatal(err)
+	// The over-cap call's cut is reported, not hidden.
+	if err := r.Remove(); err == nil || !strings.Contains(err.Error(), "the gate's audit of "+calls[1]+" was cut at") {
+		t.Fatalf("the cut was not reported: %v", err)
 	}
 	rms := isolationtest.Calls(t, rt, "rm")
 	if len(rms) != 2 || len(rms[1]) != 4 || !slices.Contains(rms[1], calls[0]) || !slices.Contains(rms[1], calls[1]) || !slices.Contains(rms[1], "ada-stale") {

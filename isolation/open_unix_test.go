@@ -27,7 +27,7 @@ func TestReadAtMostDoesNotWaitOnAFIFO(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		data, err := readAtMost(root, "day.jsonl", 10)
+		data, _, err := readAtMost(root, "day.jsonl", 10)
 		done <- result{data, err}
 	}()
 	select {

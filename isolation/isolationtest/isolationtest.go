@@ -44,6 +44,10 @@ func fake(args []string) int {
 	record(args[0]+"-env", os.Environ())
 	exe, _ := os.Executable()
 	if args[0] == "rm" {
+		if _, err := os.Stat(exe + ".rm-proxy-fails"); err == nil && strings.HasPrefix(args[len(args)-1], "ada-proxy-") {
+			fmt.Fprintln(os.Stderr, "Error: the daemon is busy")
+			return 1
+		}
 		if _, err := os.Stat(exe + ".rm-fails"); err == nil {
 			// The first container is gone, as one with --rm is; the others cannot be removed.
 			fmt.Fprintln(os.Stderr, "Error response from daemon: No such container:", args[2])
@@ -77,6 +81,13 @@ func fake(args []string) int {
 		// What the egress proxy said: its ready line, then whatever the test put in.
 		for _, step := range []string{"not ready", "exited"} {
 			if _, err := os.Stat(exe + ".fails-" + step); err == nil {
+				// An exited proxy's last words show only from the second read on, as when it ends
+				// between Ada's read of its log and of its state.
+				if calls, err := os.ReadFile(exe + ".logs"); step == "exited" && err == nil && strings.Count(string(calls), "\n\n") > 1 {
+					if data, err := os.ReadFile(exe + ".proxy-log"); err == nil {
+						os.Stdout.Write(data)
+					}
+				}
 				return 0
 			}
 		}
@@ -105,7 +116,21 @@ func fake(args []string) int {
 		return 125
 	}
 	if slices.Contains(args, "--detach") {
-		// The egress proxy's container: it runs in the background, here not at all.
+		// The egress proxy's container: it runs in the background, here not at all. The gate's
+		// writes its first audit line into the folder mounted for it.
+		for i := 0; i+1 < len(args); i++ {
+			if source, ok := strings.CutSuffix(strings.TrimPrefix(args[i+1], "type=bind,source="), ",target=/var/lib/ada-gate"); args[i] == "--mount" && ok {
+				audit := filepath.Join(source, "adanext-exec", "audit")
+				if err := os.MkdirAll(audit, 0700); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					return 125
+				}
+				if err := os.WriteFile(filepath.Join(audit, "2026-01-01.jsonl"), []byte(`{"kind":"connection","outcome":"listening"}`+"\n"), 0600); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					return 125
+				}
+			}
+		}
 		return 0
 	}
 	mounts := map[string]string{}
@@ -195,6 +220,23 @@ func Install(t *testing.T) string {
 func FailRemove(t *testing.T, path string) {
 	t.Helper()
 	if err := os.WriteFile(path+".rm-fails", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// FailProxyRemove makes the runtime at path fail to remove an egress proxy, which stays running,
+// until AllowProxyRemove.
+func FailProxyRemove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path+".rm-proxy-fails", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AllowProxyRemove undoes FailProxyRemove.
+func AllowProxyRemove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path + ".rm-proxy-fails"); err != nil {
 		t.Fatal(err)
 	}
 }
