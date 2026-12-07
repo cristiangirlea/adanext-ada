@@ -16,17 +16,32 @@ import (
 
 func TestValidate(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "adanext-exec")
-	for _, s := range []Settings{{}, {Mode: None}, {Mode: Container, Image: "alpine", Gate: gate}} {
+	ok := []Settings{{}, {Mode: None}, {Mode: Container, Image: "alpine", Gate: gate}}
+	user := map[string]Settings{"not available on " + runtime.GOOS: {Mode: User, Account: "ada-work", Work: gate}}
+	if accountMode {
+		ok = append(ok, Settings{Mode: User, Account: "ada-work", Work: gate})
+		user = map[string]Settings{
+			"isolation.account must name": {Mode: User, Work: gate},
+			"isolation.account must":      {Mode: User, Account: "-u", Work: gate},
+			"isolation.account":           {Mode: User, Account: "a b", Work: gate},
+			"isolation.work must be":      {Mode: User, Account: "ada-work", Work: "work"},
+		}
+	}
+	for want, s := range user {
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%+v: %v", s, err)
+		}
+	}
+	for _, s := range ok {
 		if err := s.Validate(); err != nil {
 			t.Fatalf("%+v: %v", s, err)
 		}
 	}
 	for want, s := range map[string]Settings{
-		"not available yet":      {Mode: "user"},
-		"must be none or":        {Mode: "vm"},
-		"isolation.image":        {Mode: Container, Gate: gate},
-		"absolute path":          {Mode: Container, Image: "alpine", Gate: "adanext-exec"},
-		"must be none or contai": {Mode: "Container"},
+		"must be none, container": {Mode: "vm"},
+		"isolation.image":         {Mode: Container, Gate: gate},
+		"absolute path":           {Mode: Container, Image: "alpine", Gate: "adanext-exec"},
+		"must be none, contain":   {Mode: "Container"},
 	} {
 		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%+v: %v", s, err)
@@ -42,7 +57,10 @@ func TestIsolated(t *testing.T) {
 	on := Settings{Mode: Container, Image: "alpine"}
 	ctx := context.Background()
 	if !on.Isolated(ctx) || on.Isolated(WithLocal(ctx)) || (Settings{}).Isolated(ctx) {
-		t.Fatal("only work from outside the desktop runs isolated, and only in container mode")
+		t.Fatal("only work from outside the desktop runs isolated, and only with a mode set")
+	}
+	if !(Settings{Mode: User}).Isolated(ctx) {
+		t.Fatal("work for the low-privilege account does not count as isolated")
 	}
 }
 
@@ -52,9 +70,13 @@ func TestPrepareRefusals(t *testing.T) {
 	if _, err := s.Prepare(execgate.Gate{}, dir, dir, nil); err == nil || !strings.Contains(err.Error(), "isolation.runtime") {
 		t.Fatal(err)
 	}
-	s.Mode = "user"
-	if _, err := s.Prepare(execgate.Gate{}, dir, dir, nil); err == nil {
-		t.Fatal("prepared an unknown mode")
+	for _, s := range []Settings{{Mode: "vm"}, {Mode: User, Account: "ada-work", Work: dir}} {
+		if _, err := s.Prepare(execgate.Gate{}, dir, dir, nil); err == nil {
+			t.Fatalf("prepared a container for mode %q", s.Mode)
+		}
+	}
+	if _, err := (Settings{Mode: Container, Image: "alpine", Gate: s.Gate}).PrepareAccount(execgate.Gate{}, nil, nil); err == nil {
+		t.Fatal("prepared an account for container mode")
 	}
 }
 
