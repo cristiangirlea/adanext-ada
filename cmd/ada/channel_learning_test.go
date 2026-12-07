@@ -95,7 +95,7 @@ func (c *learningChat) startLearning(diagnostics io.Writer) {
 	c.connect("echo")
 	select {
 	case <-ready:
-	case <-time.After(5 * time.Second):
+	case <-time.After(startWait):
 		c.t.Fatal("channel did not become ready")
 	}
 }
@@ -235,7 +235,7 @@ func TestLearningOfferQueuedDuringReconnect(t *testing.T) {
 	lines.wait(t, "disconnected")
 	c.session("owner", "echo", "room", "alice")
 	// Withhold the next ready handshake until the offers are durable.
-	for deadline := time.Now().Add(3 * time.Second); ; {
+	for deadline := time.Now().Add(eventWait); ; {
 		if bytes.Count(c.outbox(), []byte(`"offer":`)) == 2 {
 			break
 		}
@@ -264,7 +264,7 @@ func TestShutdownDuringLearningReview(t *testing.T) {
 	c.session("owner", "echo", "room", "alice")
 	select {
 	case <-c.model.reviewStarted:
-	case <-time.After(3 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("review did not enter Complete")
 	}
 	c.shutdown()
@@ -599,7 +599,7 @@ func TestLearningChatEligibility(t *testing.T) {
 				c.press("alice", "room", d.ID, "keep")
 			}
 			var items []learn.Proposal
-			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			for deadline := time.Now().Add(eventWait); time.Now().Before(deadline); {
 				var err error
 				items, err = store.List("owner", false)
 				if err != nil {
