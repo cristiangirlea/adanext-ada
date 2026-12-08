@@ -1,7 +1,10 @@
 # Ada's conversation loop
 
 Run `ada chat [-config FILE]` to read a message per line and print each answer.
-The default settings path is `adanext-ada/settings.json` under the user
+An answer is printed as data: control and invisible format characters (terminal
+escape sequences, bidi controls, zero-width characters, line and paragraph
+separators, a lone carriage return) appear as escapes such as `\x1b`, while
+line breaks and tabs are kept and `\r\n` becomes a line break. The default settings path is `adanext-ada/settings.json` under the user
 configuration directory. `ada version` prints the build version.
 
 A turn adds the user's message to the conversation and sends the conversation

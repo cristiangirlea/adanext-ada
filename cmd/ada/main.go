@@ -340,7 +340,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			}
 			history = memory.HistoryWindow(next, settings.HistoryMessages)
 		}
-		if _, err := fmt.Fprintln(out, answer); err != nil {
+		if _, err := fmt.Fprintln(out, terminal.Text(answer)); err != nil {
 			return fmt.Errorf("print answer: %w", err)
 		}
 	}
