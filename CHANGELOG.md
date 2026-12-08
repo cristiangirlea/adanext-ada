@@ -18,6 +18,10 @@ All notable changes to this project are documented in this file. The format foll
 
 - channels: a progress reply that leaves out exactly one step says "1 earlier step not shown" (#42)
 
+### Security
+
+- chat: `ada chat` shows terminal escape sequences, bidi marks and other invisible characters in an answer as visible escapes, so an answer can no longer move the cursor, rewrite earlier lines or change how a following approval prompt reads; line breaks and tabs print as before (#53)
+
 ## [0.1.1] - 2026-12-04
 
 ### Security
