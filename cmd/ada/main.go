@@ -179,7 +179,7 @@ func newServeService(settings config.Settings, conversation *config.App, diagnos
 	service := channel.Service{
 		Store: conversation.Store, Loop: conversation.Loop, Owner: settings.Owner,
 		Idle: settings.SessionIdle, History: settings.HistoryMessages,
-		WithoutEnv:   settings.ProviderKeyEnv(),
+		WithoutEnv: settings.ProviderKeyEnv(), Gate: &settings.Exec,
 		ProposeEvery: settings.Learning.ProposeEvery, OfferTTL: settings.Learning.OfferTTL,
 		WorkspaceRoots: settings.WorkspaceRoots, Knowledge: settings.KnowledgeReview(),
 		Status: func(line string) {
@@ -255,7 +255,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			if err != nil {
 				description = terminalField(err.Error())
 			}
-			if _, err := fmt.Fprintf(out, "%s enabled=%t path=%q found=%t %s\n", ch.Name, ch.Enabled, ch.Path, found, description); err != nil {
+			if _, err := fmt.Fprintf(out, "%s enabled=%t path=%q found=%t egress=%q %s\n", ch.Name, ch.Enabled, ch.Path, found, ch.Egress, description); err != nil {
 				return err
 			}
 		}

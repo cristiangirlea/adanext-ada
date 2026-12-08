@@ -392,8 +392,11 @@ yet](#what-it-does-not-cover-yet).
 - The egress proxy checks names, not what is sent: a listed host that relays traffic elsewhere,
   or accepts uploads, is as far as the job can reach. Each name is looked up once per tunnel
   and the address it gave is the one dialled.
-- Channel plugins are not isolated work: their manifests' hosts are checked for form, and a
-  plugin is not held to them.
+- Channel plugins are not isolated work: they run as the user. With a channel's `egress` set,
+  a plugin goes through a proxy that reaches only its manifest's hosts, but it is held there
+  only as far as it uses that proxy, which the adanext-channels plugins do; nothing on the
+  computer stops a plugin that dials out itself. Without `egress`, a plugin connects directly
+  (see [Chat channels](channels.md)).
 - Ada's own git commands for learning (fixed arguments, repository hooks turned off) and the
   programs it keeps running (MCP servers, channel plugins) are started directly. They are
   programs Ada is configured to run, not commands a chat or a job writes.

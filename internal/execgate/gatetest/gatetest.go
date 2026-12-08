@@ -4,8 +4,10 @@ package gatetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -112,7 +114,35 @@ const (
 	EgressEnds     = "ends"     // says it listens, then ends
 	EgressSilent   = "silent"   // listens without saying so
 	EgressStubborn = "stubborn" // ignores a request to stop
+	// EgressEndsOnRefusal ends right after it logs its first refusal.
+	EgressEndsOnRefusal = "ends-on-refusal"
+	// EgressElsewhere says it listens somewhere other than this computer's loopback.
+	EgressElsewhere = "elsewhere"
 )
+
+// EgressAddrs are the addresses the gate's egress proxies listened on, in order.
+func EgressAddrs(t *testing.T, g *execgate.Gate) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(g.Path), "egress-addrs"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(data))
+}
+
+// endOnRefusal passes the proxy's log on and ends the proxy once it has logged a refusal.
+type endOnRefusal struct{ w io.Writer }
+
+func (e endOnRefusal) Write(p []byte) (int, error) {
+	n, err := e.w.Write(p)
+	if strings.HasPrefix(string(p), "refused ") {
+		os.Exit(1)
+	}
+	return n, err
+}
 
 // fakeEgress is the gate's egress proxy: Ada's own proxy, with an audit line when it listens and
 // the gate's refusal lines. It ends when asked to stop.
@@ -145,6 +175,10 @@ func fakeEgress(args []string) int {
 		fmt.Fprintln(os.Stderr, "adanext-exec:", err)
 		return 126
 	}
+	if state := os.Getenv("XDG_STATE_HOME"); audit == "" && state != "" {
+		// As the gate does: the user's own audit folder.
+		audit = filepath.Join(state, "adanext-exec", "audit")
+	}
 	if audit != "" {
 		line := fmt.Sprintf(`{"kind":"connection","address":%q,"outcome":"listening"}`+"\n", l.Addr().String())
 		if err := os.MkdirAll(audit, 0700); err != nil {
@@ -157,7 +191,15 @@ func fakeEgress(args []string) int {
 		f.WriteString(line)
 		f.Close()
 	}
-	if mode != EgressSilent {
+	if f, err := os.OpenFile(filepath.Join(filepath.Dir(os.Args[0]), "egress-addrs"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+		fmt.Fprintln(f, l.Addr().String())
+		f.Close()
+	}
+	switch mode {
+	case EgressSilent:
+	case EgressElsewhere:
+		fmt.Println(egress.ReadyLine + "192.0.2.1:3128 for " + strings.Join(hosts, " "))
+	default:
 		fmt.Println(egress.ReadyLine + l.Addr().String() + " for " + strings.Join(hosts, " "))
 	}
 	if mode == EgressEnds {
@@ -172,7 +214,11 @@ func fakeEgress(args []string) int {
 	// A test that fails to end it does not leave it holding the port for good.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if err := (&egress.Proxy{Hosts: hosts, Log: os.Stderr}).Serve(ctx, l); err != nil {
+	var log io.Writer = os.Stderr
+	if mode == EgressEndsOnRefusal {
+		log = endOnRefusal{os.Stderr}
+	}
+	if err := (&egress.Proxy{Hosts: hosts, Log: log}).Serve(ctx, l); err != nil {
 		return 1
 	}
 	return 0

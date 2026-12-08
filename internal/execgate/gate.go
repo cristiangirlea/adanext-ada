@@ -149,6 +149,12 @@ func (g Gate) Command(argv []string, env []string, opts Options) (*exec.Cmd, err
 	return cmd, nil
 }
 
+// Env returns env with what the gate itself needs from the user's environment, as every call to
+// the gate gets it.
+func (g Gate) Env(env []string) []string {
+	return g.env(env)
+}
+
 func (g Gate) env(env []string) []string {
 	if g.PlainEnv {
 		return env

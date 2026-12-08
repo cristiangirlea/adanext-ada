@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/learn"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -37,10 +38,12 @@ type Service struct {
 	Idle         time.Duration
 	History      int
 	WithoutEnv   []string
-	Status       func(string)
-	mu           sync.Mutex
-	users        map[string]*queue
-	workers      sync.WaitGroup
+	// Gate runs the proxy of a channel whose egress is gate.
+	Gate    *execgate.Gate
+	Status  func(string)
+	mu      sync.Mutex
+	users   map[string]*queue
+	workers sync.WaitGroup
 }
 
 func (s *Service) status(name, message string) {
