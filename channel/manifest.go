@@ -14,8 +14,12 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/internal/egress"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
 )
+
+// ProxyEnv is the variable through which a plugin gets the proxy Ada runs for it.
+const ProxyEnv = "ADA_CHANNEL_PROXY"
 
 type Settings struct {
 	Name    string   `json:"name"`
@@ -23,6 +27,9 @@ type Settings struct {
 	Enabled bool     `json:"enabled"`
 	Allow   []string `json:"allow"`
 	Groups  bool     `json:"groups"`
+	// Egress runs the plugin through a proxy that reaches only its manifest's hosts: Ada's own
+	// (ada) or the gate's (gate). Empty lets it connect directly.
+	Egress string `json:"egress"`
 }
 
 var channelName = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
@@ -34,6 +41,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Path == "" {
 		return fmt.Errorf("channel %s requires a binary path", s.Name)
+	}
+	if s.Egress != "" && s.Egress != isolation.EgressAda && s.Egress != isolation.EgressGate {
+		return fmt.Errorf("channel %s: egress must be empty, %s or %s", s.Name, isolation.EgressAda, isolation.EgressGate)
 	}
 	for _, id := range s.Allow {
 		if !memory.ValidIdentity(id) {
@@ -74,6 +84,10 @@ func (s Settings) Manifest() (Manifest, error) {
 	// A chat plugin has no use for hrn's tokens or token files, so no manifest may claim an hrn variable.
 	if prefix := m.SecretEnv[:min(len(m.SecretEnv), 4)]; prefix == "HRN_" || runtime.GOOS == "windows" && strings.EqualFold(prefix, "HRN_") {
 		return m, fmt.Errorf("secret_env in channel.json names an hrn credential, which a plugin never receives")
+	}
+	// Ada sets the proxy itself: as a secret, the user's environment would choose it.
+	if sameSecret(m.SecretEnv, ProxyEnv) {
+		return m, fmt.Errorf("secret_env in channel.json names %s, which Ada sets itself", ProxyEnv)
 	}
 	// A name other programs receive would hand them this plugin's token as well.
 	if m.SecretEnv != "" && childenv.Reserved(m.SecretEnv) {

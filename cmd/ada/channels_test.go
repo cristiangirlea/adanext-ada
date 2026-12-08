@@ -67,6 +67,18 @@ func TestMain(m *testing.M) {
 		if _, ok := os.LookupEnv("ADA_PRIVATE_TEST"); ok {
 			os.Exit(4)
 		}
+		// Only a channel whose egress is set gets a proxy, never one from Ada's environment.
+		proxy, set := os.LookupEnv("ADA_CHANNEL_PROXY")
+		if strings.Contains(filepath.Base(os.Args[0]), "-proxy") {
+			if proxy == "" {
+				proxy = "none"
+			}
+			// Said first: a plugin whose proxy ends on its first refusal is killed for it.
+			fmt.Fprintln(conn, "proxy", proxy)
+			fmt.Fprintln(conn, "found", throughProxy(strings.TrimSuffix(proxy, "none")))
+		} else if set {
+			os.Exit(7)
+		}
 		fmt.Fprintln(conn, os.Getpid())
 		if strings.Contains(filepath.Base(os.Args[0]), "-tree") {
 			// Receiving hello means the host has finished assigning the process tree.
@@ -131,9 +143,12 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { f.listener.Close() })
 	t.Setenv("ADA_FAKE_SERVICE", f.listener.Addr().String())
+	// A gate's proxy writes into the user's audit folder: the test's own, never the real one.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	// LANG would normally be inherited. Configuring it as the provider key must exclude it.
 	t.Setenv("LANG", "test marker")
 	t.Setenv("ADA_PRIVATE_TEST", "unrelated")
+	t.Setenv("ADA_CHANNEL_PROXY", "http://127.0.0.1:9")
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Messages []struct{ Content string } }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

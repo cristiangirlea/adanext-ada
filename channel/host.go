@@ -12,12 +12,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	ada "github.com/cristiangirlea/adanext-ada"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/internal/proctree"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	p "github.com/cristiangirlea/harness/contracts/pluginproto"
 )
 
@@ -196,12 +199,49 @@ func (s *Service) openHost(data string, ch Settings) (*Host, error) {
 	return &Host{Settings: ch, service: s, manifest: manifest, env: env, ledger: l}, nil
 }
 
-func (h *Host) redact(text string) string {
-	// Match the value actually inherited at spawn even if the host environment changes.
+// secret is the plugin's secret as it was handed over at spawn, even if Ada's environment changes.
+func (h *Host) secret() string {
 	for _, entry := range h.env {
 		name, secret, _ := strings.Cut(entry, "=")
 		if name == h.manifest.SecretEnv && secret != "" {
-			return strings.ReplaceAll(text, secret, "[redacted]")
+			return secret
+		}
+	}
+	return ""
+}
+
+func (h *Host) redact(text string) string {
+	if secret := h.secret(); secret != "" {
+		return strings.ReplaceAll(text, secret, "[redacted]")
+	}
+	return text
+}
+
+// redactProxy hides the secret in what a proxy logged about the plugin's requests, where a target
+// is quoted and may be cut short with "...": an escaped copy, or the start of the secret right
+// before the cut, is hidden too.
+func (h *Host) redactProxy(text string) string {
+	secret := h.secret()
+	if secret == "" {
+		return text
+	}
+	quoted := strconv.Quote(secret)
+	for _, s := range []string{secret, quoted[1 : len(quoted)-1]} {
+		text = strings.ReplaceAll(text, s, "[redacted]")
+		for i := 0; ; {
+			j := strings.Index(text[i:], "...")
+			if j < 0 {
+				break
+			}
+			j += i
+			for k := min(len(s)-1, j); k > 0; k-- {
+				if strings.HasSuffix(text[:j], s[:k]) {
+					text = text[:j-k] + "[redacted]" + text[j:]
+					j += len("[redacted]") - k
+					break
+				}
+			}
+			i = j + len("...")
 		}
 	}
 	return text
@@ -216,7 +256,10 @@ func (h *Host) run(ctx context.Context) error {
 			started = true
 			var retry bool
 			retry, err = h.connected(ctx, child, 30*time.Second)
-			child.stop()
+			if perr := child.stop(); perr != nil {
+				// It repeats what the proxy logged about the plugin's requests.
+				h.service.status(h.Name, h.redactProxy(perr.Error()))
+			}
 			if !retry || ctx.Err() != nil {
 				return err
 			}
@@ -261,9 +304,32 @@ type process struct {
 	kill, release func()
 	done          chan struct{}
 	tail          stderrTail
+	// proxy is the one this run of the plugin goes through, when its egress is set.
+	proxy *isolation.Proxy
+	// watched closes when the goroutine that kills the plugin once its proxy ends has returned.
+	watched chan struct{}
 }
 
-func (h *Host) start() (*process, error) {
+// startProxy starts the proxy that holds this run of the plugin to its manifest's hosts.
+func (h *Host) startProxy() (*isolation.Proxy, error) {
+	var gate execgate.Gate
+	if h.service.Gate != nil {
+		gate = *h.service.Gate
+	}
+	if len(h.manifest.Hosts) == 0 {
+		return nil, fmt.Errorf("egress %s needs the hosts in channel.json, and it lists none", h.Egress)
+	}
+	proxy, err := isolation.StartProxy(h.Egress, gate, h.service.WithoutEnv, h.manifest.Hosts, func(note string) {
+		// A plugin chooses what it asks the proxy for, as it does its own status text.
+		h.service.status(h.Name, h.redactProxy(note))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the egress proxy: %w", err)
+	}
+	return proxy, nil
+}
+
+func (h *Host) start() (_ *process, err error) {
 	path, err := filepath.Abs(h.Path)
 	if err != nil {
 		return nil, err
@@ -272,6 +338,17 @@ func (h *Host) start() (*process, error) {
 	proctree.Configure(cmd)
 	cmd.Env = h.env
 	c := &process{done: make(chan struct{})}
+	if h.Egress != "" {
+		if c.proxy, err = h.startProxy(); err != nil {
+			return nil, err
+		}
+		cmd.Env = append(slices.Clone(h.env), ProxyEnv+"=http://"+c.proxy.Addr)
+		defer func() {
+			if err != nil {
+				c.stopProxy()
+			}
+		}()
+	}
 	cmd.Stderr = &c.tail
 	cmd.WaitDelay = time.Second
 	c.in, err = cmd.StdinPipe()
@@ -302,9 +379,38 @@ func (h *Host) start() (*process, error) {
 		return nil, err
 	}
 	go func() { cmd.Wait(); c.kill(); close(c.done) }()
+	if c.proxy != nil {
+		// A plugin whose proxy ended can reach nothing: it restarts with a new one.
+		c.watch(c.proxy.Ended())
+	}
 	return c, nil
 }
-func (c *process) stop() {
+
+// watch kills the plugin when ended closes before the plugin has ended by itself.
+func (c *process) watch(ended <-chan struct{}) {
+	c.watched = make(chan struct{})
+	go func() {
+		defer close(c.watched)
+		select {
+		case <-ended:
+			c.kill()
+		case <-c.done:
+		}
+	}()
+}
+
+// stopProxy stops the proxy of this run, once the plugin has ended.
+func (c *process) stopProxy() error {
+	if c.proxy == nil {
+		return nil
+	}
+	err := c.proxy.Stop()
+	c.proxy = nil
+	return err
+}
+
+// stop ends the plugin and then its proxy; an error says the proxy had ended before.
+func (c *process) stop() error {
 	// Close stdin even if a plugin has stopped draining its input pipe.
 	go c.in.Close()
 	select {
@@ -313,8 +419,14 @@ func (c *process) stop() {
 		c.kill()
 		<-c.done
 	}
+	// The watcher may still kill: it must be done before the tree is released, whose handle or
+	// group another tree could then have.
+	if c.watched != nil {
+		<-c.watched
+	}
 	c.out.Close()
 	c.release()
+	return c.stopProxy()
 }
 
 type incoming struct {
