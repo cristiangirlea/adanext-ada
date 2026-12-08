@@ -81,7 +81,7 @@ func memoryCommand(command string, args []string, settings config.Settings, stor
 				return err
 			}
 			for _, f := range facts {
-				if _, err := fmt.Fprintf(out, "%s\t%s\n", f.ID, f.Text); err != nil {
+				if _, err := fmt.Fprintf(out, "%s\t%s\n", f.ID, terminalField(f.Text)); err != nil {
 					return err
 				}
 			}
@@ -109,7 +109,7 @@ func memoryCommand(command string, args []string, settings config.Settings, stor
 		for _, s := range sessions {
 			var origins []string
 			for _, o := range s.Origins {
-				origins = append(origins, fmt.Sprintf("%s/%s/%s", o.Channel, o.Chat, o.Sender))
+				origins = append(origins, fmt.Sprintf("%s/%s/%s", terminalField(o.Channel), terminalField(o.Chat), terminalField(o.Sender)))
 			}
 			first, err := store.FirstUserLine(s.ID)
 			if err != nil {
@@ -331,7 +331,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			if interrupted && errors.Is(err, context.Canceled) {
 				surface.printDiagnostic("Turn canceled.")
 			} else {
-				surface.printDiagnostic(err.Error())
+				surface.printDiagnostic(terminalField(err.Error()))
 			}
 			continue
 		default:
