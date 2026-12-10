@@ -63,7 +63,25 @@ Provider redirects are refused so the request stays on the configured endpoint.
   `workspace_roots`. Ada starts `hrn exec --protocol v1`, checks the handshake
   and numbered messages, and returns the run ID, status, backend and result
   text. A status other than `ok` becomes an error result with the status, run
-  ID and final text. On turn cancellation, Ada gives hrn up to 10 seconds
+  ID and final text. Both say what the run executed, from its own event
+  stream. Its shell commands (`Bash`, `PowerShell`, `shell`, `run_command`,
+  `run_shell_command`, `command_execution`, `exec_command`, `local_shell`)
+  are listed, the last 20 at most, each joined into one line and cleaned like
+  the progress lines below but up to 200 bytes. Each is marked `no error
+  reported` (for the whole command line, not each step in it), `failed or
+  refused`, `no result`, or `started in the background, outcome not known`.
+  hrn's events carry no call ID, so commands whose calls waited for results
+  at the same time are marked `outcome not known` unless all of them
+  succeeded or all failed. The result also counts the run's other tool calls.
+  It says the run ran no tests, builds or other checks only when it ran no
+  shell command and every other tool it called is one that runs no command
+  (reading, editing, searching, web lookups, to-do lists); otherwise, and when
+  the run reported no tool calls at all (some backends report none), it says
+  any check result in the run's answer is unchecked. A closing line tells the
+  model to report test, vet, build or format results only from a check
+  tool's output or those commands, never from the run's own answer, which
+  follows.
+  On turn cancellation, Ada gives hrn up to 10 seconds
   to finish after sending a cancel message, then kills its process tree.
   The task timeout defaults to 30 minutes. Readonly is the default `hrn.mode`. The `auto` mode asks for [write approval](approvals.md).
   Settings with `workspace_roots` must name `hrn.backend`, or they fail to

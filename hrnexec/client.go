@@ -51,9 +51,28 @@ type Task struct {
 const EventAccepted = "accepted"
 
 type Event struct {
-	Kind string `json:"kind"`
-	Tool string `json:"tool"`
-	Text string `json:"text"`
+	Kind    string     `json:"kind"`
+	Tool    string     `json:"tool"`
+	Text    string     `json:"text"`
+	Input   EventInput `json:"input"`
+	IsError bool       `json:"is_error"`
+}
+
+// EventInput is the part of a tool call's input that Ada reads.
+type EventInput struct {
+	Background bool `json:"run_in_background"`
+}
+
+// UnmarshalJSON never fails: the input is the delegated model's own text, and
+// a malformed one must not end the run.
+func (in *EventInput) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Background json.RawMessage `json:"run_in_background"`
+	}
+	if json.Unmarshal(data, &raw) == nil {
+		_ = json.Unmarshal(raw.Background, &in.Background)
+	}
+	return nil
 }
 
 type Result struct {
