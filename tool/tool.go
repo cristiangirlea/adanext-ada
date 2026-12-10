@@ -43,7 +43,7 @@ type ContextSummarizer interface {
 
 var ErrNoApprover = errors.New("no way to ask for approval here")
 
-// ErrRefused marks a call that was not approved: denied, expired, typed ahead, or the surface failed.
+// ErrRefused marks a call that was not approved: denied, expired, typed ahead, canceled, or the surface failed.
 var ErrRefused = errors.New("the user did not approve this call")
 
 type refusedError struct {

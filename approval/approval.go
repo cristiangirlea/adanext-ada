@@ -97,19 +97,27 @@ func Decide(ctx context.Context, r Request) (Decision, error) {
 		result <- reply{d, err}
 	}()
 	var answer reply
+	answered := false
 	select {
 	case answer = <-result:
+		// A surface that returns because the turn ended has not answered.
+		answered = ctx.Err() == nil
 	case <-ask.Done():
+	}
+	now := time.Now().UTC()
+	expired := !now.Before(r.Expires) || errors.Is(ask.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	if !expired && !answered && ctx.Err() != nil {
+		// Nobody decided: the turn was stopped, timed out or shut down first.
+		return Decision{At: now, Reason: "canceled"}, nil
 	}
 	d := answer.d
 	// The deadline can win before the surface returns its decision.
 	if named, ok := a.(interface{ SurfaceName() string }); ok && d.By == "" {
 		d.By = named.SurfaceName()
 	}
-	now := time.Now().UTC()
 	d.At = now
 	switch {
-	case !now.Before(r.Expires) || errors.Is(ask.Err(), context.DeadlineExceeded):
+	case expired:
 		d.Approved = false
 		d.Reason = "expired"
 	case ask.Err() == nil && answer.err == nil && !d.Approved && d.Reason == "typed ahead":

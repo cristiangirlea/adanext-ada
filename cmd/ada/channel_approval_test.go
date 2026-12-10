@@ -45,7 +45,7 @@ func (requestWrite) Complete(ctx context.Context, r provider.Request) (provider.
 	return provider.Response{Content: []provider.Block{block}}, nil
 }
 func TestChannelApprovalButtons(t *testing.T) {
-	for _, answer := range []string{"approve", "deny", "expire"} {
+	for _, answer := range []string{"approve", "deny", "expire", "stop"} {
 		t.Run(answer, func(t *testing.T) {
 			f := newFixture(t)
 			f.manifest()
@@ -92,11 +92,38 @@ func TestChannelApprovalButtons(t *testing.T) {
 			if write.ran.Load() {
 				t.Fatal("unbound decision ran write")
 			}
-			if answer != "expire" {
-				press("alice", "room", prompt.ID, answer)
-			}
 			if got := learningActions.Load(); got != 1 {
 				t.Fatalf("decision hook saw %d actions, want only unrelated delivery", got)
+			}
+			if answer == "stop" {
+				f.inbound("stop", "alice", "/stop", false)
+				f.ack("stop")
+				deadline := time.Now().Add(10 * time.Second)
+				for i := 0; ; i++ {
+					d := f.delivery()
+					f.delivered(d)
+					if d.Text == "Nothing is running." {
+						break
+					}
+					if time.Now().After(deadline) || d.Text != "Stopped." {
+						t.Fatalf("stop reply = %q", d.Text)
+					}
+					// The stopped turn unwinds on its own worker; ask until nothing runs.
+					id := fmt.Sprintf("barrier%d", i)
+					f.inbound(id, "alice", "/stop", false)
+					f.ack(id)
+				}
+				if write.ran.Load() {
+					t.Fatal("stopped prompt ran write")
+				}
+				// A stopped prompt was decided by nobody, so no surface is named.
+				if got, err := f.cli("approvals"); err != nil || !strings.Contains(got, "\tcanceled\t\t") || strings.Contains(got, "\techo\t") {
+					t.Fatalf("approval log = %q %v", got, err)
+				}
+				return
+			}
+			if answer != "expire" {
+				press("alice", "room", prompt.ID, answer)
 			}
 			d := f.delivery()
 			f.delivered(d)

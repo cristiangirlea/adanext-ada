@@ -291,3 +291,29 @@ func TestChatResumesAfterApprovalExpiry(t *testing.T) {
 		t.Fatalf("next chat line = %q, %v", line.text, err)
 	}
 }
+
+func TestCLIApprovalEndedByTurnIsNotExpired(t *testing.T) {
+	in, w := io.Pipe()
+	defer w.Close()
+	out := make(promptSink, 4)
+	cli := newCLISurface(in, out)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	d, err := cli.Ask(ctx, cliRequest("first"))
+	if d.Approved || d.Reason == "expired" || err == nil {
+		t.Fatalf("decision = %+v, %v", d, err)
+	}
+	select {
+	case prompt := <-out:
+		if !strings.HasPrefix(prompt, "Ada asks to write") {
+			t.Fatal(prompt)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no prompt")
+	}
+	select {
+	case msg := <-out:
+		t.Fatalf("unexpected notice %q", msg)
+	default:
+	}
+}
