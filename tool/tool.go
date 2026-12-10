@@ -43,6 +43,18 @@ type ContextSummarizer interface {
 
 var ErrNoApprover = errors.New("no way to ask for approval here")
 
+// ErrRefused marks a call that was not approved: denied, expired, typed ahead, or the surface failed.
+var ErrRefused = errors.New("the user did not approve this call")
+
+type refusedError struct {
+	text string
+	err  error
+}
+
+func (e refusedError) Error() string        { return e.text }
+func (e refusedError) Is(target error) bool { return target == ErrRefused }
+func (e refusedError) Unwrap() error        { return e.err }
+
 type approvedSummaryKey struct{}
 type approvalTimeKey struct{}
 
@@ -171,18 +183,22 @@ func (r *Registry) runWithApproval(ctx context.Context, t Tool, name string, eff
 	d, askErr := approval.Decide(ctx, req)
 	if r.Recorder != nil {
 		if err := r.Recorder.Record(req, d); err != nil {
+			// A refusal stays a refusal when its record cannot be written.
+			if !d.Approved && d.Reason != "no approver" {
+				return "", refusedError{fmt.Sprintf("%s refused: %v", name, err), err}
+			}
 			return "", fmt.Errorf("%s refused: %w", name, err)
 		}
 	}
 	if !d.Approved {
 		if askErr != nil && d.Reason == "denied" {
 			// Surface diagnostics can contain the private request ID.
-			return "", fmt.Errorf("%s refused: could not read a decision from the approval surface", name)
+			return "", refusedError{text: name + " refused: could not read a decision from the approval surface"}
 		}
 		if d.Reason == "no approver" {
 			return "", fmt.Errorf("%s refused: %w", name, ErrNoApprover)
 		}
-		return "", fmt.Errorf("%s refused: approval %s", name, d.Reason)
+		return "", refusedError{text: fmt.Sprintf("%s refused: approval %s", name, d.Reason)}
 	}
 	if r.Recorder == nil {
 		return "", fmt.Errorf("%s refused: approval recorder is unavailable", name)

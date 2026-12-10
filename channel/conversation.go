@@ -161,12 +161,28 @@ func (h *Host) receive(ctx context.Context, in *p.Inbound, replay bool) error {
 	case in.Text == "":
 	case in.Text == "/stop":
 		message := "Nothing is running."
+		var dropped []job
 		s.mu.Lock()
 		if q := s.users[user]; q != nil {
 			q.cancel(errStopped)
+			// Messages sent before /stop must not come back as new requests.
+			dropped, q.jobs = q.jobs, nil
 			message = "Stopped."
 		}
 		s.mu.Unlock()
+		for _, j := range dropped {
+			// A failed ledger stops only the channel it belongs to, as a failed turn does.
+			if failed := j.host.ledger.processed(j.in.ID); failed != nil && j.ctx.Err() == nil {
+				j.host.fail(fmt.Errorf("turn: %w", failed))
+			}
+		}
+		switch len(dropped) {
+		case 0:
+		case 1:
+			message += " 1 waiting message was dropped."
+		default:
+			message += fmt.Sprintf(" %d waiting messages were dropped.", len(dropped))
+		}
 		err = h.answer(in, message)
 	case (strings.EqualFold(in.Text, "approve") || strings.EqualFold(in.Text, "deny")) && h.awaiting(in, user):
 	default:
