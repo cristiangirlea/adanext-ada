@@ -58,7 +58,14 @@ func newRunProgress(ctx context.Context, opts hrnexec.Options) *runProgress {
 	if report == nil {
 		return nil
 	}
-	p := &runProgress{report: report}
+	p := newCleaner(opts)
+	p.report = report
+	return p
+}
+
+// newCleaner hides the secrets and home folder in hrn's text without reporting it.
+func newCleaner(opts hrnexec.Options) *runProgress {
+	p := new(runProgress)
 	for _, entry := range os.Environ() {
 		name, value, _ := strings.Cut(entry, "=")
 		upper := strings.ToUpper(name)

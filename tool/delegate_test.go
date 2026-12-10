@@ -195,3 +195,61 @@ func TestDelegateRequiresConfiguredBackend(t *testing.T) {
 		t.Fatalf("Run = %v", err)
 	}
 }
+
+func TestDelegateResultSaysWhatRan(t *testing.T) {
+	root := t.TempDir()
+	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
+	input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
+	var many []map[string]any
+	for i := range 25 {
+		many = append(many, map[string]any{"kind": "tool_call", "tool": "Bash", "text": fmt.Sprintf("step %d", i)}, map[string]any{"kind": "tool_result", "tool": "Bash"})
+	}
+	manyEvents, _ := json.Marshal(many)
+	for _, tc := range []struct {
+		name, events, status string
+		want, absent         []string
+	}{
+		{"no commands", `[{"kind":"tool_call","tool":"Read","text":"parse.go"},{"kind":"tool_result","tool":"Read","text":"package cv"},{"kind":"tool_call","tool":"Edit","text":"parse.go"},{"kind":"tool_result","tool":"Edit","text":"updated"}]`, "",
+			[]string{"executed no shell commands, so it ran no tests, builds or other checks", "Other tool calls: Edit 1, Read 1", "only from a check tool's output"}, []string{"- ok:"}},
+		{"refused test", `[{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_result","tool":"Bash","text":"go test needs approval","is_error":true},{"kind":"tool_call","tool":"PowerShell","text":"gofmt -l ."},{"kind":"tool_result","tool":"PowerShell","text":""},{"kind":"tool_call","tool":"shell","text":"go vet ./..."}]`, "",
+			[]string{"Shell commands the run executed (3):", "- failed or refused: go test ./...", "- ok: gofmt -l .", "- no result: go vet ./...", "not a check result"}, []string{"ran no tests"}},
+		{"no record", `[]`, "",
+			[]string{"reported no tool calls", "cannot tell which commands it ran"}, []string{"ran no tests"}},
+		{"secret", `[{"kind":"tool_call","tool":"bash","text":"curl -H 'Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz' https://example.invalid"},{"kind":"tool_result","tool":"bash","text":"ok"}]`, "",
+			[]string{"- ok: curl -H 'Authorization: Bearer [redacted]' https://example.invalid"}, []string{"sk-abcdefghijklmnopqrstuvwxyz"}},
+		{"many commands", string(manyEvents), "",
+			[]string{"Shell commands the run executed (25):\n(5 earlier commands not shown)\n- ok: step 5\n", "- ok: step 24\n"}, []string{"step 4\n"}},
+		{"failed run", `[{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_result","tool":"Bash","text":"FAIL","is_error":true}]`, "failed",
+			[]string{"ended with status failed", "- failed or refused: go test ./..."}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ADA_TEST_DELEGATE", "1")
+			if tc.status != "" {
+				t.Setenv("ADA_TEST_DELEGATE", tc.status)
+			}
+			t.Setenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS", tc.events)
+			text, err := d.Run(t.Context(), input)
+			if tc.status != "" {
+				if err == nil {
+					t.Fatalf("Run = %q, want an error", text)
+				}
+				text = err.Error()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(text, "readonly code analysis") {
+				t.Errorf("result does not end with the run's final answer:\n%s", text)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("result lacks %q:\n%s", want, text)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(text, absent) {
+					t.Errorf("result contains %q:\n%s", absent, text)
+				}
+			}
+		})
+	}
+}

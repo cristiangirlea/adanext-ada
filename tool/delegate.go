@@ -134,15 +134,23 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 		return "", fmt.Errorf("hrn auto mode requires approval for this exact task")
 	}
 	progress := newRunProgress(ctx, t.Options)
-	result, err := hrnexec.Run(ctx, t.Options, task, progress.event())
+	var ran ranLog
+	watch := progress.event()
+	result, err := hrnexec.Run(ctx, t.Options, task, func(e hrnexec.Event) {
+		ran.event(e)
+		if watch != nil {
+			watch(e)
+		}
+	})
 	progress.end(result.Status, err)
 	if err != nil {
 		return "", fmt.Errorf("delegate to hrn: %w", err)
 	}
+	executed := ran.report(newCleaner(t.Options).clean)
 	if result.Status != "ok" {
-		return "", fmt.Errorf("hrn run %s ended with status %s: %s", result.RunID, result.Status, result.Final)
+		return "", fmt.Errorf("hrn run %s ended with status %s.\n%s\n\nThe run's answer:\n%s", result.RunID, result.Status, executed, result.Final)
 	}
-	text := fmt.Sprintf("Status: %s\nRun ID: %s\nBackend: %s\n\n%s", result.Status, result.RunID, result.Backend, result.Final)
+	text := fmt.Sprintf("Status: %s\nRun ID: %s\nBackend: %s\n%s\n\nThe run's answer:\n%s", result.Status, result.RunID, result.Backend, executed, result.Final)
 	if t.RecordDelegation != nil {
 		user, _ := memory.UserFrom(ctx)
 		if err := t.RecordDelegation(result.RunID, user, approval.SessionFrom(ctx)); err != nil {

@@ -63,7 +63,16 @@ Provider redirects are refused so the request stays on the configured endpoint.
   `workspace_roots`. Ada starts `hrn exec --protocol v1`, checks the handshake
   and numbered messages, and returns the run ID, status, backend and result
   text. A status other than `ok` becomes an error result with the status, run
-  ID and final text. On turn cancellation, Ada gives hrn up to 10 seconds
+  ID and final text. Both say what the run executed, from its own event
+  stream: the shell commands (`Bash`, `PowerShell`, `shell`, `run_command`,
+  `run_shell_command`), the last 20 at most, each marked `ok`,
+  `failed or refused` or `no result`, cleaned like the progress lines below
+  but up to 200 bytes; a count of its other tool calls; and, when it ran no
+  shell command, that it ran no tests, builds or other checks. When the run
+  reported no tool calls at all (some backends do not), the result says Ada
+  cannot tell what it ran. A closing line tells the model to report test,
+  vet, build or format results only from a check tool's output or those
+  commands, never from the run's own answer, which follows. On turn cancellation, Ada gives hrn up to 10 seconds
   to finish after sending a cancel message, then kills its process tree.
   The task timeout defaults to 30 minutes. Readonly is the default `hrn.mode`. The `auto` mode asks for [write approval](approvals.md).
   Settings with `workspace_roots` must name `hrn.backend`, or they fail to

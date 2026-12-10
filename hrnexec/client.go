@@ -51,9 +51,10 @@ type Task struct {
 const EventAccepted = "accepted"
 
 type Event struct {
-	Kind string `json:"kind"`
-	Tool string `json:"tool"`
-	Text string `json:"text"`
+	Kind    string `json:"kind"`
+	Tool    string `json:"tool"`
+	Text    string `json:"text"`
+	IsError bool   `json:"is_error"`
 }
 
 type Result struct {
