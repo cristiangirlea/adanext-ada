@@ -134,7 +134,7 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 		return "", fmt.Errorf("hrn auto mode requires approval for this exact task")
 	}
 	progress := newRunProgress(ctx, t.Options)
-	var ran ranLog
+	ran := ranLog{clean: newCleaner(t.Options).clean}
 	watch := progress.event()
 	result, err := hrnexec.Run(ctx, t.Options, task, func(e hrnexec.Event) {
 		ran.event(e)
@@ -146,7 +146,7 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("delegate to hrn: %w", err)
 	}
-	executed := ran.report(newCleaner(t.Options).clean)
+	executed := ran.report()
 	if result.Status != "ok" {
 		return "", fmt.Errorf("hrn run %s ended with status %s.\n%s\n\nThe run's answer:\n%s", result.RunID, result.Status, executed, result.Final)
 	}

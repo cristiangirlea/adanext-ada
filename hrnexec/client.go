@@ -51,10 +51,16 @@ type Task struct {
 const EventAccepted = "accepted"
 
 type Event struct {
-	Kind    string `json:"kind"`
-	Tool    string `json:"tool"`
-	Text    string `json:"text"`
-	IsError bool   `json:"is_error"`
+	Kind    string     `json:"kind"`
+	Tool    string     `json:"tool"`
+	Text    string     `json:"text"`
+	Input   EventInput `json:"input"`
+	IsError bool       `json:"is_error"`
+}
+
+// EventInput is the part of a tool call's input that Ada reads.
+type EventInput struct {
+	Background bool `json:"run_in_background"`
 }
 
 type Result struct {

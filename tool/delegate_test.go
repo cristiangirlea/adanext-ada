@@ -200,25 +200,49 @@ func TestDelegateResultSaysWhatRan(t *testing.T) {
 	root := t.TempDir()
 	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
 	input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("ADA_TEST_DEPLOY_TOKEN", "deploy-token-value-1234")
 	var many []map[string]any
 	for i := range 25 {
 		many = append(many, map[string]any{"kind": "tool_call", "tool": "Bash", "text": fmt.Sprintf("step %d", i)}, map[string]any{"kind": "tool_result", "tool": "Bash"})
 	}
 	manyEvents, _ := json.Marshal(many)
+	secret, _ := json.Marshal([]map[string]any{
+		{"kind": "tool_call", "tool": "bash", "text": "curl -H 'Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz' https://example.invalid"},
+		{"kind": "tool_result", "tool": "bash", "text": "ok"},
+		{"kind": "tool_call", "tool": "bash", "text": "deploy --key deploy-token-value-1234 " + filepath.Join(home, "repo")},
+		{"kind": "tool_result", "tool": "bash"},
+		{"kind": "tool_call", "tool": "mcp__deploy-token-value-1234__run", "text": "x"},
+	})
 	for _, tc := range []struct {
 		name, events, status string
 		want, absent         []string
 	}{
 		{"no commands", `[{"kind":"tool_call","tool":"Read","text":"parse.go"},{"kind":"tool_result","tool":"Read","text":"package cv"},{"kind":"tool_call","tool":"Edit","text":"parse.go"},{"kind":"tool_result","tool":"Edit","text":"updated"}]`, "",
-			[]string{"executed no shell commands, so it ran no tests, builds or other checks", "Other tool calls: Edit 1, Read 1", "only from a check tool's output"}, []string{"- ok:"}},
+			[]string{"executed no shell commands, so it ran no tests, builds or other checks", "Other tool calls: Edit 1, Read 1", "only from a check tool's output"}, []string{"- no error"}},
+		{"tools that may run commands", `[{"kind":"tool_call","tool":"Read","text":"parse.go"},{"kind":"tool_call","tool":"mcp__desktop__start_process","text":"go test ./..."}]`, "",
+			[]string{"reported no shell commands, but it called other tools that may run commands", "mcp__desktop__start_process 1"}, []string{"ran no tests"}},
 		{"refused test", `[{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_result","tool":"Bash","text":"go test needs approval","is_error":true},{"kind":"tool_call","tool":"PowerShell","text":"gofmt -l ."},{"kind":"tool_result","tool":"PowerShell","text":""},{"kind":"tool_call","tool":"shell","text":"go vet ./..."}]`, "",
-			[]string{"Shell commands the run executed (3):", "- failed or refused: go test ./...", "- ok: gofmt -l .", "- no result: go vet ./...", "not a check result"}, []string{"ran no tests"}},
+			[]string{"Shell commands the run ran or tried (3):", "- failed or refused: go test ./...", "- no error reported: gofmt -l .", "- no result: go vet ./...", "not a check result"}, []string{"ran no tests"}},
+		{"every shell name", `[{"kind":"tool_call","tool":"run_command","text":"a"},{"kind":"tool_call","tool":"run_shell_command","text":"b"},{"kind":"tool_call","tool":"powershell","text":"c"},{"kind":"tool_call","tool":"command_execution","text":"d"},{"kind":"tool_call","tool":"exec_command","text":"e"},{"kind":"tool_call","tool":"local_shell","text":"f"}]`, "",
+			[]string{"ran or tried (6):", "- no result: a\n", "- no result: f\n"}, []string{"Other tool calls"}},
+		{"multi-line command", `[{"kind":"tool_call","tool":"Bash","text":"# run the tests\ncd apps/api\r\ngo test ./..."},{"kind":"tool_result","tool":"Bash"}]`, "",
+			[]string{"- no error reported: # run the tests cd apps/api go test ./...\n"}, nil},
+		{"background", `[{"kind":"tool_call","tool":"Bash","text":"go test ./...","input":{"command":"go test ./...","run_in_background":true}},{"kind":"tool_result","tool":"Bash","text":"running in background"}]`, "",
+			[]string{"- started in the background, outcome not known: go test ./..."}, []string{"no error reported: go test"}},
+		{"results out of order", `[{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_call","tool":"Bash","text":"ls"},{"kind":"tool_result","tool":"Bash","text":"a.go"},{"kind":"tool_result","tool":"","text":"subagent"},{"kind":"tool_result","tool":"Bash","text":"FAIL","is_error":true}]`, "",
+			[]string{"- outcome not known: it ran alongside other commands and not all of them succeeded: go test ./...", "- outcome not known: it ran alongside other commands and not all of them succeeded: ls"}, []string{"no error reported"}},
+		{"parallel and all fine", `[{"kind":"tool_call","tool":"Bash","text":"go vet ./..."},{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_result","tool":"Bash"},{"kind":"tool_result","tool":"Bash"}]`, "",
+			[]string{"- no error reported: go vet ./...", "- no error reported: go test ./..."}, nil},
 		{"no record", `[]`, "",
 			[]string{"reported no tool calls", "cannot tell which commands it ran"}, []string{"ran no tests"}},
-		{"secret", `[{"kind":"tool_call","tool":"bash","text":"curl -H 'Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz' https://example.invalid"},{"kind":"tool_result","tool":"bash","text":"ok"}]`, "",
-			[]string{"- ok: curl -H 'Authorization: Bearer [redacted]' https://example.invalid"}, []string{"sk-abcdefghijklmnopqrstuvwxyz"}},
+		{"secret", string(secret), "",
+			[]string{"- no error reported: curl -H 'Authorization: Bearer [redacted]' https://example.invalid", "- no error reported: deploy --key [redacted] ~", "mcp__[redacted]__run 1"},
+			[]string{"sk-abcdefghijklmnopqrstuvwxyz", "deploy-token-value-1234", home}},
 		{"many commands", string(manyEvents), "",
-			[]string{"Shell commands the run executed (25):\n(5 earlier commands not shown)\n- ok: step 5\n", "- ok: step 24\n"}, []string{"step 4\n"}},
+			[]string{"Shell commands the run ran or tried (25):\n(5 earlier commands not shown)\n- no error reported: step 5\n", "- no error reported: step 24\n"}, []string{"step 4\n"}},
 		{"failed run", `[{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_result","tool":"Bash","text":"FAIL","is_error":true}]`, "failed",
 			[]string{"ended with status failed", "- failed or refused: go test ./..."}, nil},
 	} {
