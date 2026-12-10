@@ -134,7 +134,7 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 		return "", fmt.Errorf("hrn auto mode requires approval for this exact task")
 	}
 	progress := newRunProgress(ctx, t.Options)
-	ran := ranLog{clean: newCleaner(t.Options).clean}
+	ran := ranLog{cleaner: newCleaner(t.Options)}
 	watch := progress.event()
 	result, err := hrnexec.Run(ctx, t.Options, task, func(e hrnexec.Event) {
 		ran.event(e)

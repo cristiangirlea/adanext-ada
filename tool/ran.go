@@ -42,7 +42,7 @@ type ranGroup struct{ size, results, failed int }
 
 // ranLog keeps what a delegated run reported doing, from its own event stream.
 type ranLog struct {
-	clean    func(string, int) string
+	cleaner  *runProgress
 	commands []ranCommand // the last ranShown commands
 	total    int
 	groups   []ranGroup
@@ -60,9 +60,9 @@ func (l *ranLog) event(e hrnexec.Event) {
 		}
 		l.groups[len(l.groups)-1].size++
 		l.waiting++
-		// Joined, so a command after a "cd" or a comment line still shows.
-		text := strings.Join(strings.Fields(e.Text), " ")
-		l.commands = append(l.commands, ranCommand{text: l.clean(text, ranText), group: len(l.groups) - 1, background: e.Input.Background})
+		// Joined, so a command after a "cd" or a comment line still shows; redacted first, so a secret spanning lines still matches.
+		text := strings.Join(strings.Fields(l.cleaner.redact(e.Text)), " ")
+		l.commands = append(l.commands, ranCommand{text: l.cleaner.clean(text, ranText), group: len(l.groups) - 1, background: e.Input.Background})
 		if len(l.commands) > ranShown {
 			l.commands = slices.Delete(l.commands, 0, 1)
 		}
@@ -71,7 +71,7 @@ func (l *ranLog) event(e hrnexec.Event) {
 		if l.other == nil {
 			l.other = make(map[string]int)
 		}
-		l.other[l.clean(e.Tool, progressTool)]++
+		l.other[l.cleaner.clean(e.Tool, progressTool)]++
 	case e.Kind == "tool_result" && shell && l.waiting > 0:
 		g := &l.groups[len(l.groups)-1]
 		g.results++
@@ -97,8 +97,10 @@ func (l *ranLog) outcome(c ranCommand) string {
 		return "no error reported"
 	case g.failed == g.size:
 		return "failed or refused"
-	default:
+	case g.failed > 0:
 		return "outcome not known: it ran alongside other commands and not all of them succeeded"
+	default:
+		return "outcome not known: it ran alongside other commands and not every result was reported"
 	}
 }
 

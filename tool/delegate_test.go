@@ -204,6 +204,7 @@ func TestDelegateResultSaysWhatRan(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("ADA_TEST_DEPLOY_TOKEN", "deploy-token-value-1234")
+	t.Setenv("ADA_TEST_PRIVATE_KEY", "key-line-one-AAAA\nkey-line-two-BBBB")
 	var many []map[string]any
 	for i := range 25 {
 		many = append(many, map[string]any{"kind": "tool_call", "tool": "Bash", "text": fmt.Sprintf("step %d", i)}, map[string]any{"kind": "tool_result", "tool": "Bash"})
@@ -215,6 +216,8 @@ func TestDelegateResultSaysWhatRan(t *testing.T) {
 		{"kind": "tool_call", "tool": "bash", "text": "deploy --key deploy-token-value-1234 " + filepath.Join(home, "repo")},
 		{"kind": "tool_result", "tool": "bash"},
 		{"kind": "tool_call", "tool": "mcp__deploy-token-value-1234__run", "text": "x"},
+		{"kind": "tool_call", "tool": "bash", "text": "cat > key <<EOF\nkey-line-one-AAAA\nkey-line-two-BBBB\nEOF"},
+		{"kind": "tool_result", "tool": "bash"},
 	})
 	for _, tc := range []struct {
 		name, events, status string
@@ -240,7 +243,11 @@ func TestDelegateResultSaysWhatRan(t *testing.T) {
 			[]string{"reported no tool calls", "cannot tell which commands it ran"}, []string{"ran no tests"}},
 		{"secret", string(secret), "",
 			[]string{"- no error reported: curl -H 'Authorization: Bearer [redacted]' https://example.invalid", "- no error reported: deploy --key [redacted] ~", "mcp__[redacted]__run 1"},
-			[]string{"sk-abcdefghijklmnopqrstuvwxyz", "deploy-token-value-1234", home}},
+			[]string{"sk-abcdefghijklmnopqrstuvwxyz", "deploy-token-value-1234", home, "AAAA", "BBBB"}},
+		{"malformed inputs", `[{"kind":"tool_call","tool":"Bash","text":"go test ./...","input":"x"},{"kind":"tool_result","tool":"Bash"},{"kind":"tool_call","tool":"Bash","text":"go vet ./...","input":{"run_in_background":"true"}},{"kind":"tool_result","tool":"Bash"}]`, "",
+			[]string{"- no error reported: go test ./...", "- no error reported: go vet ./..."}, nil},
+		{"result missing", `[{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_call","tool":"Bash","text":"ls"},{"kind":"tool_result","tool":"Bash"}]`, "",
+			[]string{"- outcome not known: it ran alongside other commands and not every result was reported: go test ./..."}, []string{"not all of them succeeded", "no error reported"}},
 		{"many commands", string(manyEvents), "",
 			[]string{"Shell commands the run ran or tried (25):\n(5 earlier commands not shown)\n- no error reported: step 5\n", "- no error reported: step 24\n"}, []string{"step 4\n"}},
 		{"failed run", `[{"kind":"tool_call","tool":"Bash","text":"go test ./..."},{"kind":"tool_result","tool":"Bash","text":"FAIL","is_error":true}]`, "failed",

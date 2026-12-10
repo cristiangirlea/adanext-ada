@@ -178,16 +178,7 @@ func (p *runProgress) end(status string, err error) {
 
 // clean keeps hrn's text as data: secrets hidden, one line, controls escaped, short.
 func (p *runProgress) clean(text string, limit int) string {
-	for _, secret := range p.secrets {
-		text = strings.ReplaceAll(text, secret, "[redacted]")
-	}
-	text = secretAfterName.ReplaceAllString(text, "${1}${2}${3}[redacted]")
-	text = secretUserFlag.ReplaceAllString(text, "${1}${2}${3}[redacted]")
-	text = secretInURL.ReplaceAllString(text, "://[redacted]@")
-	text = secretShapes.ReplaceAllString(text, "[redacted]")
-	if p.home != nil {
-		text = replaceHome(p.home, text)
-	}
+	text = p.redact(text)
 	if end := strings.IndexAny(text, "\r\n"); end >= 0 {
 		text = text[:end]
 	}
@@ -200,4 +191,19 @@ func (p *runProgress) clean(text string, limit int) string {
 		end--
 	}
 	return text[:end] + "..."
+}
+
+// redact hides secrets and the home folder, keeping the text's lines.
+func (p *runProgress) redact(text string) string {
+	for _, secret := range p.secrets {
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+	}
+	text = secretAfterName.ReplaceAllString(text, "${1}${2}${3}[redacted]")
+	text = secretUserFlag.ReplaceAllString(text, "${1}${2}${3}[redacted]")
+	text = secretInURL.ReplaceAllString(text, "://[redacted]@")
+	text = secretShapes.ReplaceAllString(text, "[redacted]")
+	if p.home != nil {
+		text = replaceHome(p.home, text)
+	}
+	return text
 }

@@ -63,6 +63,18 @@ type EventInput struct {
 	Background bool `json:"run_in_background"`
 }
 
+// UnmarshalJSON never fails: the input is the delegated model's own text, and
+// a malformed one must not end the run.
+func (in *EventInput) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Background json.RawMessage `json:"run_in_background"`
+	}
+	if json.Unmarshal(data, &raw) == nil {
+		_ = json.Unmarshal(raw.Background, &in.Background)
+	}
+	return nil
+}
+
 type Result struct {
 	RunID        string `json:"-"`
 	Status       string `json:"status"`
