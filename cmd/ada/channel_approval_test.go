@@ -103,6 +103,9 @@ func TestChannelApprovalButtons(t *testing.T) {
 			if (answer == "approve") != write.ran.Load() || (d.Text == "written") != write.ran.Load() {
 				t.Fatalf("write=%v answer=%q", write.ran.Load(), d.Text)
 			}
+			if answer != "approve" && d.Text != "Not run: write was not approved. I am waiting for you." {
+				t.Fatalf("refused answer = %q", d.Text)
+			}
 			if got, err := f.cli("approvals"); err != nil || !strings.Contains(got, "\techo\t") || answer == "expire" && !strings.Contains(got, "expired") {
 				t.Fatalf("approval log = %q %v", got, err)
 			}

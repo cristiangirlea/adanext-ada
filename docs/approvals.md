@@ -35,8 +35,9 @@ Ada shows only one prompt at a time. Without an approver, the call is refused.
 
 ## A refusal ends the turn
 
-When a request is denied, expires or is denied as `typed ahead`, the turn ends
-there. Ada does not ask the model again in that turn, so it cannot propose the
+When a request is denied, expires, is denied as `typed ahead`, or the approval
+surface fails to return a decision, the turn ends there. This holds even when
+the decision cannot be written to the approval log. Ada does not ask the model again in that turn, so it cannot propose the
 same call with other arguments or reach for another tool instead. Other tool
 calls from the same model reply are skipped, not run or asked about. The turn
 answers `Not run: <tool> was not approved. I am waiting for you.` The refused

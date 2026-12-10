@@ -58,8 +58,9 @@ Replies and approval prompts are visible in
 the originating chat. Linked identities share the user's active session and
 take turns in order. Send `/new` to start a session or `/stop` from any paired
 channel to cancel the current turn. `/stop` also drops the user's messages that
-were waiting behind that turn, so they never come back as new requests, now or
-after a restart; the reply says how many were dropped.
+were waiting behind that turn, `/new` included, from every channel linked to
+that user, so they never come back as new requests, now or after a restart;
+the reply says how many were dropped.
 
 When a tool needs approval, Ada sends its summary with **Approve** and **Deny**
 buttons. Only the original sender in the same channel and chat can answer that

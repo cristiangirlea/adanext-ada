@@ -171,7 +171,10 @@ func (h *Host) receive(ctx context.Context, in *p.Inbound, replay bool) error {
 		}
 		s.mu.Unlock()
 		for _, j := range dropped {
-			err = errors.Join(err, j.host.ledger.processed(j.in.ID))
+			// A failed ledger stops only the channel it belongs to, as a failed turn does.
+			if failed := j.host.ledger.processed(j.in.ID); failed != nil && j.ctx.Err() == nil {
+				j.host.fail(fmt.Errorf("turn: %w", failed))
+			}
 		}
 		switch len(dropped) {
 		case 0:
@@ -180,9 +183,7 @@ func (h *Host) receive(ctx context.Context, in *p.Inbound, replay bool) error {
 		default:
 			message += fmt.Sprintf(" %d waiting messages were dropped.", len(dropped))
 		}
-		if err == nil {
-			err = h.answer(in, message)
-		}
+		err = h.answer(in, message)
 	case (strings.EqualFold(in.Text, "approve") || strings.EqualFold(in.Text, "deny")) && h.awaiting(in, user):
 	default:
 		if s.Decision != nil && (strings.EqualFold(in.Text, "keep") || strings.EqualFold(in.Text, "reject")) {

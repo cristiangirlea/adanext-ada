@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -306,27 +309,42 @@ func (f askFunc) Ask(ctx context.Context, r approval.Request) (approval.Decision
 
 func TestTurnEndsWhenApprovalIsRefused(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		timeout time.Duration
-		decide  func(context.Context) (approval.Decision, error)
+		name     string
+		timeout  time.Duration
+		decide   func(context.Context) (approval.Decision, error)
+		unlogged bool
 	}{
-		{"denied", 0, func(context.Context) (approval.Decision, error) { return approval.Decision{By: "chat"}, nil }},
+		{"denied", 0, func(context.Context) (approval.Decision, error) { return approval.Decision{By: "chat"}, nil }, false},
 		{"typed ahead", 0, func(context.Context) (approval.Decision, error) {
 			return approval.Decision{By: "cli", Reason: "typed ahead"}, nil
-		}},
+		}, false},
 		{"expired", 50 * time.Millisecond, func(ctx context.Context) (approval.Decision, error) {
 			<-ctx.Done()
 			return approval.Decision{}, ctx.Err()
-		}},
+		}, false},
+		{"surface failed", 0, func(context.Context) (approval.Decision, error) {
+			return approval.Decision{Approved: true}, errors.New("surface broke on private-request")
+		}, false},
+		{"denied without a log", 0, func(context.Context) (approval.Decision, error) { return approval.Decision{By: "chat"}, nil }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			registry := &tool.Registry{Recorder: approval.Log(t.TempDir()), ApprovalTimeout: tc.timeout}
+			dir := t.TempDir()
+			if tc.unlogged {
+				// A file where the data directory should be makes every record fail.
+				dir = filepath.Join(dir, "file")
+				if err := os.WriteFile(dir, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			registry := &tool.Registry{Recorder: approval.Log(dir), ApprovalTimeout: tc.timeout}
 			if err := registry.Add(writeTool(func() { t.Error("a refused write ran") })); err != nil {
 				t.Fatal(err)
 			}
-			asks, calls := 0, 0
+			// Decide asks on its own goroutine.
+			var asks atomic.Int32
+			calls := 0
 			ctx := approval.WithApprover(t.Context(), askFunc(func(ctx context.Context, _ approval.Request) (approval.Decision, error) {
-				asks++
+				asks.Add(1)
 				return tc.decide(ctx)
 			}))
 			// A small model answers a refusal by proposing the same work another way.
@@ -339,8 +357,8 @@ func TestTurnEndsWhenApprovalIsRefused(t *testing.T) {
 			})
 			l := Loop{Provider: p, Tools: registry}
 			answer, history, err := l.Turn(ctx, nil, "fix the parser")
-			if err != nil || asks != 1 || calls != 1 {
-				t.Fatalf("Turn = %q, %v; asks = %d, model calls = %d", answer, err, asks, calls)
+			if err != nil || asks.Load() != 1 || calls != 1 {
+				t.Fatalf("Turn = %q, %v; asks = %d, model calls = %d", answer, err, asks.Load(), calls)
 			}
 			if !strings.Contains(answer, "write_tool was not approved") {
 				t.Errorf("answer = %q", answer)
@@ -350,9 +368,28 @@ func TestTurnEndsWhenApprovalIsRefused(t *testing.T) {
 			}
 			results := history[2].Content
 			if len(results) != 2 || !results[0].IsError || !strings.Contains(results[0].Text, "write_tool refused") ||
-				!results[1].IsError || results[1].Text != skippedForRefusal {
+				!results[1].IsError || results[1].Text != skippedForRefusal || strings.Contains(results[0].Text, "private-request") {
 				t.Fatalf("results = %+v", results)
 			}
 		})
+	}
+}
+
+func TestTurnCanceledDuringApproval(t *testing.T) {
+	registry := &tool.Registry{Recorder: approval.Log(t.TempDir())}
+	if err := registry.Add(writeTool(func() { t.Error("a write ran after the turn was canceled") })); err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithCancel(t.Context())
+	ctx := approval.WithApprover(parent, askFunc(func(ctx context.Context, _ approval.Request) (approval.Decision, error) {
+		cancel()
+		<-ctx.Done()
+		return approval.Decision{}, ctx.Err()
+	}))
+	l := Loop{Tools: registry, Provider: loopProvider(func(context.Context, provider.Request) (provider.Response, error) {
+		return provider.Response{Content: []provider.Block{{Type: "tool_use", Name: "write_tool", ID: "one", Input: json.RawMessage(`{}`)}}}, nil
+	})}
+	if answer, _, err := l.Turn(ctx, nil, "write it"); !errors.Is(err, context.Canceled) || answer != "" {
+		t.Fatalf("Turn = %q, %v", answer, err)
 	}
 }

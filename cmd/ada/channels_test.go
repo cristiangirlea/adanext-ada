@@ -822,51 +822,71 @@ func TestRestartSkipsUnpairedSender(t *testing.T) {
 func TestStopDropsQueuedMessages(t *testing.T) {
 	f := newFixture(t)
 	f.manifest()
-	f.configure(map[string]any{"name": "echo", "allow": []string{"reader"}})
+	other := f.configureSecond()
 	f.start()
 	f.connect("echo")
-	f.inbound("running", "reader", "block", false)
+	other.connect("second")
+	f.inbound("running", "alice", "block", false)
 	f.ack("running")
 	select {
 	case <-f.blocking:
 	case <-time.After(3 * time.Second):
 		t.Fatal("turn did not start")
 	}
-	f.inbound("earlier", "reader", "delegate the fix again", false)
+	// Both senders are the same user, so these wait behind the running turn.
+	f.inbound("earlier", "alice", "delegate the fix again", false)
 	f.ack("earlier")
-	f.inbound("stop", "reader", "/stop", false)
+	other.inbound("queued-new", "bob", "/new", false)
+	other.ack("queued-new")
+	f.inbound("stop", "alice", "/stop", false)
 	f.ack("stop")
-	if d := f.delivery(); d.Text != "Stopped. 1 waiting message was dropped." {
+	if d := f.delivery(); d.Text != "Stopped. 2 waiting messages were dropped." {
 		t.Fatal(d.Text)
 	} else {
 		f.delivered(d)
 	}
-	f.inbound("barrier", "reader", "/stop", false)
-	f.ack("barrier")
-	if d := f.delivery(); d.Text != "Nothing is running." {
-		t.Fatal(d.Text)
+	// The stopped turn unwinds on its own worker; wait until nothing runs.
+	var barrier *p.Deliver
+	for i := 0; ; i++ {
+		id := fmt.Sprintf("barrier%d", i)
+		f.inbound(id, "alice", "/stop", false)
+		f.ack(id)
+		if barrier = f.delivery(); barrier.Text == "Nothing is running." {
+			break
+		}
+		if i == 50 {
+			t.Fatalf("still running: %q", barrier.Text)
+		}
+		f.delivered(barrier)
+		time.Sleep(20 * time.Millisecond)
 	}
 	f.shutdown()
 	// A restart replays only messages without a processed marker, then resends the undelivered reply.
 	f.start()
 	f.connect("echo")
-	if d := f.delivery(); d.Text != "Nothing is running." {
-		t.Fatal(d.Text)
+	other.connect("second")
+	if d := f.delivery(); d.ID != barrier.ID {
+		t.Fatalf("redelivery = %+v", d)
 	} else {
 		f.delivered(d)
 	}
-	f.inbound("after", "reader", "/stop", false)
+	f.inbound("after", "alice", "/stop", false)
 	f.ack("after")
 	if d := f.delivery(); d.Text != "Nothing is running." {
 		t.Fatal(d.Text)
 	}
 	f.shutdown()
-	inbox, err := os.ReadFile(filepath.Join(f.dir, "channels", "echo", "inbox.jsonl"))
-	if err != nil || !bytes.Contains(inbox, []byte(`"processed":"earlier"`)) {
-		t.Fatalf("missing processed marker: %s, %v", inbox, err)
+	for _, marker := range []struct{ channel, id string }{{"echo", "earlier"}, {"second", "queued-new"}} {
+		inbox, err := os.ReadFile(filepath.Join(f.dir, "channels", marker.channel, "inbox.jsonl"))
+		if err != nil || !bytes.Contains(inbox, []byte(`"processed":"`+marker.id+`"`)) {
+			t.Fatalf("missing processed marker for %s: %s, %v", marker.id, inbox, err)
+		}
 	}
 	if f.calls.Load() != 1 {
 		t.Fatalf("model calls = %d, want only the stopped turn", f.calls.Load())
+	}
+	if got, err := f.cli("sessions"); err != nil || strings.Count(strings.TrimSpace(got), "\n") != 0 {
+		t.Fatalf("a dropped /new started a session: %q %v", got, err)
 	}
 }
 
