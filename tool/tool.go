@@ -43,6 +43,14 @@ type ContextSummarizer interface {
 
 var ErrNoApprover = errors.New("no way to ask for approval here")
 
+// ErrRefused marks a call the user denied, let expire, or answered with typed-ahead input.
+var ErrRefused = errors.New("the user did not approve this call")
+
+type refusedError struct{ text string }
+
+func (e refusedError) Error() string        { return e.text }
+func (e refusedError) Is(target error) bool { return target == ErrRefused }
+
 type approvedSummaryKey struct{}
 type approvalTimeKey struct{}
 
@@ -177,12 +185,12 @@ func (r *Registry) runWithApproval(ctx context.Context, t Tool, name string, eff
 	if !d.Approved {
 		if askErr != nil && d.Reason == "denied" {
 			// Surface diagnostics can contain the private request ID.
-			return "", fmt.Errorf("%s refused: could not read a decision from the approval surface", name)
+			return "", refusedError{name + " refused: could not read a decision from the approval surface"}
 		}
 		if d.Reason == "no approver" {
 			return "", fmt.Errorf("%s refused: %w", name, ErrNoApprover)
 		}
-		return "", fmt.Errorf("%s refused: approval %s", name, d.Reason)
+		return "", refusedError{fmt.Sprintf("%s refused: approval %s", name, d.Reason)}
 	}
 	if r.Recorder == nil {
 		return "", fmt.Errorf("%s refused: approval recorder is unavailable", name)

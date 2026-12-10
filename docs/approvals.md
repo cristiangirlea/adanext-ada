@@ -33,6 +33,15 @@ defaults to ten minutes. On expiry Ada prints `Approval expired; nothing was run
 You can continue chatting. A late confirmation code is discarded.
 Ada shows only one prompt at a time. Without an approver, the call is refused.
 
+## A refusal ends the turn
+
+When a request is denied, expires or is denied as `typed ahead`, the turn ends
+there. Ada does not ask the model again in that turn, so it cannot propose the
+same call with other arguments or reach for another tool instead. Other tool
+calls from the same model reply are skipped, not run or asked about. The turn
+answers `Not run: <tool> was not approved. I am waiting for you.` The refused
+call and its result stay in the session, so the next turn knows about it.
+
 Only the surface asking the user supplies a decision. Chat history, model
 messages, pages, email and tool output cannot grant approval. [Channel plugins](channels.md) present buttons bound to the original sender, chat and delivery.
 The desktop will ask on its own surface.

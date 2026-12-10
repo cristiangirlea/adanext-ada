@@ -30,7 +30,10 @@ func (b Budget) WithDefaults() Budget {
 	return b
 }
 
-const skippedForMissing = "Skipped: the turn stopped to ask the user for missing facts."
+const (
+	skippedForMissing = "Skipped: the turn stopped to ask the user for missing facts."
+	skippedForRefusal = "Skipped: the user did not approve an earlier call in this reply."
+)
 
 type Loop struct {
 	StopOnApproval bool
@@ -101,20 +104,28 @@ func (l *Loop) Turn(ctx context.Context, history []provider.Message, user string
 		}
 		var results []provider.Block
 		var asked *tool.MissingFacts
+		refused := false
 		for _, block := range res.Content {
 			if block.Type == "tool_use" {
 				result := provider.Block{Type: "tool_result", ToolUseID: block.ID}
 				if stop != "" {
 					result.Text, result.IsError = stop, true
-					if asked != nil {
+					switch {
+					case asked != nil:
 						// The question is model text; copying it per skipped call would let one reply bloat the history.
 						result.Text = skippedForMissing
+					case refused:
+						result.Text = skippedForRefusal
 					}
 				} else {
 					text, err := l.Tools.Run(turnCtx, block.Name, block.Input)
 					switch {
 					case errors.As(err, &asked):
 						result.Text, stop = asked.Error(), asked.Question()
+					case errors.Is(err, tool.ErrRefused):
+						// A refusal ends the turn: no variant of the call and no other tool may follow it.
+						result.Text, result.IsError, refused = err.Error(), true, true
+						stop = fmt.Sprintf("Not run: %s was not approved. I am waiting for you.", block.Name)
 					case err != nil:
 						result.Text, result.IsError = err.Error(), true
 						if l.StopOnApproval && errors.Is(err, tool.ErrNoApprover) {

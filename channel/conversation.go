@@ -161,13 +161,28 @@ func (h *Host) receive(ctx context.Context, in *p.Inbound, replay bool) error {
 	case in.Text == "":
 	case in.Text == "/stop":
 		message := "Nothing is running."
+		var dropped []job
 		s.mu.Lock()
 		if q := s.users[user]; q != nil {
 			q.cancel(errStopped)
+			// Messages sent before /stop must not come back as new requests.
+			dropped, q.jobs = q.jobs, nil
 			message = "Stopped."
 		}
 		s.mu.Unlock()
-		err = h.answer(in, message)
+		for _, j := range dropped {
+			err = errors.Join(err, j.host.ledger.processed(j.in.ID))
+		}
+		switch len(dropped) {
+		case 0:
+		case 1:
+			message += " 1 waiting message was dropped."
+		default:
+			message += fmt.Sprintf(" %d waiting messages were dropped.", len(dropped))
+		}
+		if err == nil {
+			err = h.answer(in, message)
+		}
 	case (strings.EqualFold(in.Text, "approve") || strings.EqualFold(in.Text, "deny")) && h.awaiting(in, user):
 	default:
 		if s.Decision != nil && (strings.EqualFold(in.Text, "keep") || strings.EqualFold(in.Text, "reject")) {

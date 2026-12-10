@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -294,5 +295,64 @@ func TestTurnTimeoutAfterToolResults(t *testing.T) {
 	answer, history, err := l.Turn(t.Context(), nil, "question")
 	if err != nil || len(history) != 4 || history[3].Role != "assistant" || history[3].Content[0].Type != "text" || history[3].Content[0].Text != answer || !strings.Contains(answer, "timeout budget") {
 		t.Fatal(answer, history, err)
+	}
+}
+
+type askFunc func(context.Context, approval.Request) (approval.Decision, error)
+
+func (f askFunc) Ask(ctx context.Context, r approval.Request) (approval.Decision, error) {
+	return f(ctx, r)
+}
+
+func TestTurnEndsWhenApprovalIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		decide  func(context.Context) (approval.Decision, error)
+	}{
+		{"denied", 0, func(context.Context) (approval.Decision, error) { return approval.Decision{By: "chat"}, nil }},
+		{"typed ahead", 0, func(context.Context) (approval.Decision, error) {
+			return approval.Decision{By: "cli", Reason: "typed ahead"}, nil
+		}},
+		{"expired", 50 * time.Millisecond, func(ctx context.Context) (approval.Decision, error) {
+			<-ctx.Done()
+			return approval.Decision{}, ctx.Err()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := &tool.Registry{Recorder: approval.Log(t.TempDir()), ApprovalTimeout: tc.timeout}
+			if err := registry.Add(writeTool(func() { t.Error("a refused write ran") })); err != nil {
+				t.Fatal(err)
+			}
+			asks, calls := 0, 0
+			ctx := approval.WithApprover(t.Context(), askFunc(func(ctx context.Context, _ approval.Request) (approval.Decision, error) {
+				asks++
+				return tc.decide(ctx)
+			}))
+			// A small model answers a refusal by proposing the same work another way.
+			p := loopProvider(func(_ context.Context, _ provider.Request) (provider.Response, error) {
+				calls++
+				return provider.Response{Content: []provider.Block{
+					{Type: "tool_use", Name: "write_tool", ID: fmt.Sprintf("call%d", calls), Input: json.RawMessage(`{"purpose":"implement"}`)},
+					{Type: "tool_use", Name: "write_tool", ID: fmt.Sprintf("variant%d", calls), Input: json.RawMessage(`{"purpose":"plan"}`)},
+				}}, nil
+			})
+			l := Loop{Provider: p, Tools: registry}
+			answer, history, err := l.Turn(ctx, nil, "fix the parser")
+			if err != nil || asks != 1 || calls != 1 {
+				t.Fatalf("Turn = %q, %v; asks = %d, model calls = %d", answer, err, asks, calls)
+			}
+			if !strings.Contains(answer, "write_tool was not approved") {
+				t.Errorf("answer = %q", answer)
+			}
+			if len(history) != 4 || history[3].Role != "assistant" || history[3].Text() != answer {
+				t.Fatalf("history = %+v", history)
+			}
+			results := history[2].Content
+			if len(results) != 2 || !results[0].IsError || !strings.Contains(results[0].Text, "write_tool refused") ||
+				!results[1].IsError || results[1].Text != skippedForRefusal {
+				t.Fatalf("results = %+v", results)
+			}
+		})
 	}
 }

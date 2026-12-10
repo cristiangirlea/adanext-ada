@@ -819,6 +819,57 @@ func TestRestartSkipsUnpairedSender(t *testing.T) {
 	}
 }
 
+func TestStopDropsQueuedMessages(t *testing.T) {
+	f := newFixture(t)
+	f.manifest()
+	f.configure(map[string]any{"name": "echo", "allow": []string{"reader"}})
+	f.start()
+	f.connect("echo")
+	f.inbound("running", "reader", "block", false)
+	f.ack("running")
+	select {
+	case <-f.blocking:
+	case <-time.After(3 * time.Second):
+		t.Fatal("turn did not start")
+	}
+	f.inbound("earlier", "reader", "delegate the fix again", false)
+	f.ack("earlier")
+	f.inbound("stop", "reader", "/stop", false)
+	f.ack("stop")
+	if d := f.delivery(); d.Text != "Stopped. 1 waiting message was dropped." {
+		t.Fatal(d.Text)
+	} else {
+		f.delivered(d)
+	}
+	f.inbound("barrier", "reader", "/stop", false)
+	f.ack("barrier")
+	if d := f.delivery(); d.Text != "Nothing is running." {
+		t.Fatal(d.Text)
+	}
+	f.shutdown()
+	// A restart replays only messages without a processed marker, then resends the undelivered reply.
+	f.start()
+	f.connect("echo")
+	if d := f.delivery(); d.Text != "Nothing is running." {
+		t.Fatal(d.Text)
+	} else {
+		f.delivered(d)
+	}
+	f.inbound("after", "reader", "/stop", false)
+	f.ack("after")
+	if d := f.delivery(); d.Text != "Nothing is running." {
+		t.Fatal(d.Text)
+	}
+	f.shutdown()
+	inbox, err := os.ReadFile(filepath.Join(f.dir, "channels", "echo", "inbox.jsonl"))
+	if err != nil || !bytes.Contains(inbox, []byte(`"processed":"earlier"`)) {
+		t.Fatalf("missing processed marker: %s, %v", inbox, err)
+	}
+	if f.calls.Load() != 1 {
+		t.Fatalf("model calls = %d, want only the stopped turn", f.calls.Load())
+	}
+}
+
 func TestTurnStorageErrorLeavesOtherChannelServing(t *testing.T) {
 	f := newFixture(t)
 	f.manifest()
