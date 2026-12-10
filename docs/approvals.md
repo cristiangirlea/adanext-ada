@@ -42,6 +42,9 @@ same call with other arguments or reach for another tool instead. Other tool
 calls from the same model reply are skipped, not run or asked about. The turn
 answers `Not run: <tool> was not approved. I am waiting for you.` The refused
 call and its result stay in the session, so the next turn knows about it.
+A prompt that is still waiting when the turn itself ends is `canceled`: that
+turn ends the way `/stop` or the turn's time limit ends it, without the
+`Not run` answer.
 
 Only the surface asking the user supplies a decision. Chat history, model
 messages, pages, email and tool output cannot grant approval. [Channel plugins](channels.md) present buttons bound to the original sender, chat and delivery.
@@ -52,7 +55,14 @@ The desktop will ask on its own surface.
 Ada appends the request and decision to `<data_dir>/approvals/<session>.jsonl`
 before running an approved tool. Sessionless requests use `none.jsonl`. The
 log includes the full summary, timestamps, decision reason and deciding
-surface when available. On Unix, directories use mode 0700 and files use
+surface when available.
+
+The reason is one of `approved`, `denied`, `typed ahead`, `expired`,
+`canceled` and `no approver`. `expired` means the request reached its own
+`approvals.timeout`. `canceled` means the turn ended while the prompt was
+still waiting, through `/stop`, Ctrl-C, a service shutdown or the turn's own
+time limit. Nobody decided a canceled request, so it names no surface. Ada
+refuses the call either way. On Unix, directories use mode 0700 and files use
 0600. Windows inherits directory access controls.
 
 Run `ada approvals` to list the owner's latest 20 decisions, newest first.

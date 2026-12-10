@@ -439,8 +439,8 @@ func (s *cliSurface) waitLine(ctx context.Context) (cliLine, error) {
 	}
 }
 
-func (s *cliSurface) Ask(ctx context.Context, r approval.Request) (approval.Decision, error) {
-	ctx, cancel := context.WithDeadline(ctx, r.Expires)
+func (s *cliSurface) Ask(turn context.Context, r approval.Request) (approval.Decision, error) {
+	ctx, cancel := context.WithDeadline(turn, r.Expires)
 	defer cancel()
 	line, err := s.read(ctx, func() (string, error) {
 		const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -462,7 +462,7 @@ func (s *cliSurface) Ask(ctx context.Context, r approval.Request) (approval.Deci
 	})
 	d := approval.Decision{By: "cli", At: time.Now().UTC(), Reason: "denied"}
 	switch {
-	case !d.At.Before(r.Expires) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case !d.At.Before(r.Expires) || errors.Is(ctx.Err(), context.DeadlineExceeded) && turn.Err() == nil:
 		d.Reason = "expired"
 		if err := s.printDiagnostic("Approval expired; nothing was run."); err != nil {
 			return d, fmt.Errorf("print approval expiry: %w", err)
