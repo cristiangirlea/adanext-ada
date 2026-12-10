@@ -17,6 +17,9 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - channels: a progress reply that leaves out exactly one step says "1 earlier step not shown" (#42)
+- approvals: an approval you deny, or one that expires or cannot be answered, now ends the turn; Ada says the action was not run and waits for you, instead of proposing the same work again with other arguments or another tool (#64)
+- channels: `/stop` also drops the messages waiting behind the stopped turn, from every linked channel, so they never come back as new requests, even after a restart; the reply says how many were dropped (#64)
+- hrn: the result of a delegated run tells Ada which shell commands the run executed and how each ended, and says plainly when it ran no tests or other checks or when that cannot be told, so Ada no longer reports test results a run never produced (#65)
 
 ### Security
 
