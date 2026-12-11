@@ -170,12 +170,14 @@ func writePinnedSpec(data []byte, dir string) (string, error) {
 
 // Each measurement has its own journal so an owner can decide while hrn runs.
 type measureIntent struct {
-	Admin   string       `json:"admin,omitempty"`
-	Work    string       `json:"work"`
-	Base    string       `json:"base"`
-	Commit  string       `json:"commit,omitempty"`
-	Started time.Time    `json:"started"`
-	Outcome *Measurement `json:"outcome,omitempty"`
+	Admin string `json:"admin,omitempty"`
+	// Detached marks a run whose worktree never held the candidate branch; earlier versions ran on the branch.
+	Detached bool         `json:"detached,omitempty"`
+	Work     string       `json:"work"`
+	Base     string       `json:"base"`
+	Commit   string       `json:"commit,omitempty"`
+	Started  time.Time    `json:"started"`
+	Outcome  *Measurement `json:"outcome,omitempty"`
 }
 
 var workName = regexp.MustCompile(`^w-[A-Z2-7]{8}$`)
@@ -257,7 +259,7 @@ var errUnsafeMeasure = errors.New("cannot safely replay measure journal")
 var errRetryMeasure = errors.New("measurement cleanup needs retry")
 
 func (tx *transaction) recoverMeasure(p *Proposal, data []byte) error {
-	if _, err := objectWithOptional(data, []string{"commit", "outcome", "admin"}, "work", "base", "started"); err != nil {
+	if _, err := objectWithOptional(data, []string{"commit", "outcome", "admin", "detached"}, "work", "base", "started"); err != nil {
 		return fmt.Errorf("%w: %w", errUnsafeMeasure, err)
 	}
 	var op measureIntent
@@ -274,7 +276,7 @@ func (tx *transaction) recoverMeasure(p *Proposal, data []byte) error {
 	}
 	keep := op.Outcome != nil && p.Status == "pending" && op.Outcome.Verdict == "better"
 	if op.Outcome != nil && p.Status == "pending" {
-		if err := tx.recordMeasurement(ctx, p, op.Outcome); err != nil {
+		if err := tx.recordMeasurement(ctx, p, op.Outcome, op.Detached); err != nil {
 			return err
 		}
 	}
@@ -309,12 +311,30 @@ func (op *measureIntent) validateOutcome(p *Proposal) error {
 	return nil
 }
 
-func (tx *transaction) recordMeasurement(ctx context.Context, p *Proposal, m *Measurement) error {
+func (tx *transaction) recordMeasurement(ctx context.Context, p *Proposal, m *Measurement, detached bool) error {
 	// The saved outcome is the durable marker if cleanup or journal removal needs another load.
 	if p.Measure != nil && *p.Measure == *m {
 		return nil
 	}
-	if m.Verdict == "better" {
+	if !detached {
+		// Earlier versions put the run's own commit on the branch, and cleanup removes it.
+		if m.Verdict == "better" {
+			if err := tx.store.checkRepo(ctx, *p); err != nil {
+				return measureCleanupError(ctx, err)
+			}
+			tip, err := branchTip(ctx, *p)
+			if err != nil {
+				return measureCleanupError(ctx, err)
+			}
+			if tip != m.Commit {
+				return fmt.Errorf("%w: branch changed outside Ada", errUnsafeMeasure)
+			}
+		}
+		p.Measure = m
+		return tx.save()
+	}
+	earlier := p.earlierCandidate()
+	if m.Verdict == "better" || earlier != "" {
 		if err := tx.store.checkRepo(ctx, *p); err != nil {
 			return measureCleanupError(ctx, err)
 		}
@@ -322,12 +342,35 @@ func (tx *transaction) recordMeasurement(ctx context.Context, p *Proposal, m *Me
 		if err != nil {
 			return measureCleanupError(ctx, err)
 		}
-		if tip != m.Commit {
+		if tip != "" && tip != m.Commit && tip != earlier {
 			return fmt.Errorf("%w: branch changed outside Ada", errUnsafeMeasure)
+		}
+		// The branch changes before the result is saved, so a crash in between repeats the same step.
+		switch {
+		case m.Verdict == "better" && tip != m.Commit:
+			if err := moveBranch(ctx, *p, tip, m.Commit); err != nil {
+				return measureCleanupError(ctx, err)
+			}
+		case m.Verdict != "better" && tip != "" && tip == earlier:
+			removed, err := removeBranch(ctx, *p, earlier)
+			if err != nil {
+				return fmt.Errorf("%w: %w", errRetryMeasure, err)
+			}
+			if !removed {
+				return fmt.Errorf("%w: earlier candidate branch %s is checked out or changed", errRetryMeasure, p.branch())
+			}
 		}
 	}
 	p.Measure = m
 	return tx.save()
+}
+
+// earlierCandidate is the commit of the saved better measurement whose branch Ada keeps, if any.
+func (p Proposal) earlierCandidate() string {
+	if p.Measure != nil && p.Measure.Verdict == "better" {
+		return p.Measure.Commit
+	}
+	return ""
 }
 
 // A finished eval is journaled before removing either the worktree or the losing branch.
@@ -337,45 +380,34 @@ func (tx *transaction) applyMeasurement(clean, request context.Context, p *Propo
 	}
 	m := op.Outcome
 	record := m != nil && p.Status == "pending" && request.Err() == nil
-	keep := record && m.Verdict == "better"
-	if err := tx.cleanMeasure(clean, p, op, keep); err != nil {
-		return measureCleanupError(clean, err)
-	}
-	if err := request.Err(); err != nil {
-		if m != nil {
-			op.Outcome = nil
-			if e := memory.WriteJSON(tx.root, measureJournal(p.ID), op); e != nil {
-				return e
-			}
-		}
-		if keep {
-			if _, e := removeBranch(clean, *p, op.Commit); e != nil {
-				return e
-			}
-		}
-		return errors.Join(err, tx.root.Remove(measureJournal(p.ID)))
-	}
+	// Saving first, as recovery does, keeps the new commit in its worktree until the branch points at it.
 	if record {
-		if err := tx.recordMeasurement(clean, p, m); err != nil {
+		if err := tx.recordMeasurement(clean, p, m, op.Detached); err != nil {
+			// A deferred step changed nothing, so a cancel that arrived meanwhile still drops the result; a step cut off by cleanup's deadline may have, so it is retried.
+			if !errors.Is(err, errRetryMeasure) || clean.Err() != nil || request.Err() == nil {
+				return err
+			}
+			record = false
+		}
+	}
+	// A canceled outcome leaves the journal before cleanup, so a deferred cleanup cannot record it later.
+	if !record && m != nil && request.Err() != nil {
+		op.Outcome = nil
+		if err := memory.WriteJSON(tx.root, measureJournal(p.ID), op); err != nil {
 			return err
 		}
+	}
+	if err := tx.cleanMeasure(clean, p, op, record && m.Verdict == "better"); err != nil {
+		return measureCleanupError(clean, err)
+	}
+	if err := request.Err(); err != nil && !record {
+		return errors.Join(err, tx.root.Remove(measureJournal(p.ID)))
 	}
 	return tx.root.Remove(measureJournal(p.ID))
 }
 
-func (tx *transaction) cleanMeasure(ctx context.Context, p *Proposal, op *measureIntent, keep bool) error {
-	parent, err := skillsDir(tx.root)
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(parent, op.Work)
-	// The copy is Ada's own file, so it goes even when the repository is gone.
-	if err := os.Remove(pinnedSpecPath(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: %w", errRetryMeasure, err)
-	}
-	if err := tx.store.checkRepo(ctx, *p); err != nil {
-		return err
-	}
+// checkLegacyBranch finds the commit a run from an earlier version put on Ada's branch, and refuses a branch changed outside Ada.
+func checkLegacyBranch(ctx context.Context, p *Proposal, op *measureIntent) error {
 	tip, err := branchTip(ctx, *p)
 	if err != nil {
 		return err
@@ -394,6 +426,27 @@ func (tx *transaction) cleanMeasure(ctx context.Context, p *Proposal, op *measur
 	if tip != "" && tip != op.Commit {
 		return fmt.Errorf("branch changed outside Ada")
 	}
+	return nil
+}
+
+func (tx *transaction) cleanMeasure(ctx context.Context, p *Proposal, op *measureIntent, keep bool) error {
+	parent, err := skillsDir(tx.root)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(parent, op.Work)
+	// The copy is Ada's own file, so it goes even when the repository is gone.
+	if err := os.Remove(pinnedSpecPath(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %w", errRetryMeasure, err)
+	}
+	if err := tx.store.checkRepo(ctx, *p); err != nil {
+		return err
+	}
+	if !op.Detached {
+		if err := checkLegacyBranch(ctx, p, op); err != nil {
+			return err
+		}
+	}
 	info, statErr := os.Lstat(dir)
 	if statErr == nil {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -403,9 +456,19 @@ func (tx *transaction) cleanMeasure(ctx context.Context, p *Proposal, op *measur
 		if err != nil || !link.Mode().IsRegular() {
 			return fmt.Errorf("measurement worktree has no regular .git file")
 		}
-		ref, err := git(ctx, dir, "symbolic-ref", "HEAD")
-		if err != nil || strings.TrimSpace(string(ref)) != "refs/heads/"+p.branch() {
-			return fmt.Errorf("measurement worktree branch changed outside Ada")
+		if op.Detached {
+			// The worktree's first HEAD entry carries this run's identity, which no other checkout at this path has.
+			ref, refErr := git(ctx, dir, "symbolic-ref", "-q", "HEAD")
+			log, err := git(ctx, dir, "reflog", "show", "--format=%ge", "HEAD")
+			ids := strings.Fields(string(log))
+			if exitCode(refErr) != 1 || len(ref) != 0 || err != nil || len(ids) == 0 || ids[len(ids)-1] != op.Work+"@localhost" {
+				return fmt.Errorf("measurement worktree changed outside Ada")
+			}
+		} else {
+			ref, err := git(ctx, dir, "symbolic-ref", "HEAD")
+			if err != nil || strings.TrimSpace(string(ref)) != "refs/heads/"+p.branch() {
+				return fmt.Errorf("measurement worktree branch changed outside Ada")
+			}
 		}
 		top, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 		if err != nil || !samePath(dir, filepath.FromSlash(strings.TrimRight(string(top), "\r\n"))) {
@@ -435,7 +498,8 @@ func (tx *transaction) cleanMeasure(ctx context.Context, p *Proposal, op *measur
 			}
 		}
 	}
-	if !keep && op.Commit != "" {
+	// Only earlier versions put the run's commit on the branch; a detached run's branch changes when its result is saved.
+	if !op.Detached && !keep && op.Commit != "" {
 		removed, err := removeBranch(ctx, *p, op.Commit)
 		if err != nil {
 			return err
@@ -557,7 +621,7 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 	if tip != "" && (p.Measure == nil || tip != p.Measure.Commit) {
 		return result, fmt.Errorf("branch changed outside Ada")
 	}
-	op := measureIntent{Work: "w-" + rand.Text()[:8], Base: base, Started: notBefore(time.Now().UTC(), p.Created)}
+	op := measureIntent{Work: "w-" + rand.Text()[:8], Base: base, Detached: true, Started: notBefore(time.Now().UTC(), p.Created)}
 	dir := filepath.Join(parent, op.Work)
 	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 		return result, fmt.Errorf("worktree path unavailable")
@@ -603,16 +667,8 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 		}
 		err = errors.Join(err, finishErr)
 	}()
-	if tip != "" {
-		removed, err := removeBranch(ctx, p, tip)
-		if err != nil {
-			return result, err
-		}
-		if !removed {
-			return result, fmt.Errorf("branch changed outside Ada")
-		}
-	}
-	if _, err := git(ctx, p.Repo, "-c", "core.logAllRefUpdates=always", "-c", "user.name=Ada", "-c", "user.email="+op.Work+"@localhost", "worktree", "add", "-b", p.branch(), "--", dir, base); err != nil {
+	// The candidate commit stays off the branch until its result is saved, so a repeat that ends without one leaves the earlier candidate in place.
+	if _, err := git(ctx, p.Repo, "-c", "core.logAllRefUpdates=always", "-c", "user.name=Ada", "-c", "user.email="+op.Work+"@localhost", "-c", "committer.name=Ada", "-c", "committer.email="+op.Work+"@localhost", "worktree", "add", "--detach", "--", dir, base); err != nil {
 		return result, err
 	}
 	admin, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir")
@@ -638,13 +694,13 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 	if _, err := gitWithEnv(ctx, dir, []string{"GIT_REFLOG_ACTION=" + op.Work}, "-c", "core.logAllRefUpdates=always", "-c", "user.name=Ada", "-c", "user.email=ada@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath="+filepath.Join(dir, filepath.FromSlash(path), "no-hooks"), "commit", "--no-verify", "-q", "-m", "Add the "+p.Skill.Name+" skill", "--", path); err != nil {
 		return result, err
 	}
-	entry, err := git(ctx, dir, "reflog", "show", "-1", "--format=%H%x00%gs", "refs/heads/"+p.branch())
+	entry, err := git(ctx, dir, "reflog", "show", "-1", "--format=%H%x00%gs", "HEAD")
 	if err != nil {
 		return result, err
 	}
 	commit, action, ok := strings.Cut(strings.TrimRight(string(entry), "\r\n"), "\x00")
 	if !ok || !gitHash.MatchString(commit) || !strings.HasPrefix(action, op.Work+": ") {
-		return result, fmt.Errorf("branch changed outside Ada")
+		return result, fmt.Errorf("measurement worktree changed outside Ada")
 	}
 	op.Commit = commit
 	if err := journal(); err != nil {

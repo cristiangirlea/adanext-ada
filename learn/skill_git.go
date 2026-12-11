@@ -149,6 +149,23 @@ func removeBranch(ctx context.Context, p Proposal, expected string) (bool, error
 	return err == nil, err
 }
 
+// moveBranch points Ada's candidate branch at commit, only while it is still at from ("" while it does not exist) and not checked out.
+func moveBranch(ctx context.Context, p Proposal, from, commit string) error {
+	ref := "refs/heads/" + p.branch()
+	worktrees, err := git(ctx, p.Repo, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return fmt.Errorf("%w: %w", errRetryMeasure, err)
+	}
+	if slices.Contains(strings.Split(string(worktrees), "\x00"), "branch "+ref) {
+		return fmt.Errorf("%w: candidate branch %s is checked out", errRetryMeasure, p.branch())
+	}
+	// Git compares the old value under its ref lock; an empty one requires the branch to be absent.
+	if _, err := git(ctx, p.Repo, "-c", "core.logAllRefUpdates=always", "update-ref", "--no-deref", "-m", "ada: measured candidate", ref, commit, from); err != nil {
+		return fmt.Errorf("%w: %w", errRetryMeasure, err)
+	}
+	return nil
+}
+
 func writeSkill(dir string, skill Skill) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {

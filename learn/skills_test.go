@@ -109,6 +109,13 @@ func init() {
 					time.Sleep(10 * time.Millisecond)
 				}
 				mode = "better"
+				switch then := os.Getenv("ADA_SKILL_WAIT_THEN"); then {
+				case "error":
+					os.Exit(1)
+				case "":
+				default:
+					mode = then
+				}
 			}
 			fmt.Printf(`{"head":%q,"verdict":%q,"reason":"gate results","baseline":{"eval":"b"},"candidate":{"eval":"c"},"extra":true}`, strings.TrimSpace(string(head)), mode)
 		}
