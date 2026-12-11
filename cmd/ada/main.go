@@ -140,9 +140,31 @@ func memoryCommand(command string, args []string, settings config.Settings, stor
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		printError(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// printError writes err as escaped lines: one per joined error, so no text inside an error can start a line.
+func printError(w io.Writer, err error) {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := joined.Unwrap()
+		messages := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if part == nil {
+				break
+			}
+			messages = append(messages, part.Error())
+		}
+		// Only errors.Join's layout is split; an error wrapping several with its own text stays one line.
+		if len(parts) > 0 && len(messages) == len(parts) && err.Error() == strings.Join(messages, "\n") {
+			for _, part := range parts {
+				printError(w, part)
+			}
+			return
+		}
+	}
+	fmt.Fprintln(w, terminalField(err.Error()))
 }
 
 func buildConversation(s config.Settings) (*config.App, error) {

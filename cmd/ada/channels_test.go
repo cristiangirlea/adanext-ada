@@ -76,6 +76,12 @@ func TestMain(m *testing.M) {
 		relay(os.Stdin, conn, p.ParseHostLineV2)
 		os.Exit(0)
 	}
+	// The fake-channel paths come first; this argument runs the real ada command with the rest.
+	if len(os.Args) > 1 && os.Args[1] == "ada-run-main" {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		main()
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
