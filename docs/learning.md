@@ -234,7 +234,10 @@ learning lock to record it. Recovery saves a finished result for a pending
 proposal before removing its worktree. If removal fails or cleanup times out,
 later loads retry cleanup. The measure command prints the finished verdict and
 reason before a cleanup error. If the repository or checkout has changed and
-recovery cannot safely finish, Ada drops the journal. The CLI and serve report
+recovery cannot safely finish, Ada drops the journal. A measurement's start is
+never dated before its proposal, nor its result before its start, so a system
+clock that steps back during a measurement does not make the journal look
+unsafe. The CLI and serve report
 recovery notes whether a command, a sweep or a chat offer triggers recovery.
 
 Live eval progress treats carriage returns and newlines as line ends. Long
