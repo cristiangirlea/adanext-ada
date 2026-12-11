@@ -60,7 +60,6 @@ func learnCommand(ctx context.Context, args []string, path string, out, diagnost
 	}
 	command := args[0]
 	flags := flag.NewFlagSet("learn "+command, flag.ContinueOnError)
-	flags.SetOutput(out)
 	flags.StringVar(&path, "config", path, "settings file")
 	var measure learn.MeasureOptions
 	var session, id, version string
@@ -91,7 +90,7 @@ func learnCommand(ctx context.Context, args []string, path string, out, diagnost
 	default:
 		return errors.New(usage)
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := parseFlags(flags, args[1:], out); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -102,7 +101,10 @@ func learnCommand(ctx context.Context, args []string, path string, out, diagnost
 			return errors.New(usage)
 		}
 		id = flags.Arg(0)
-		if err := flags.Parse(flags.Args()[1:]); err != nil {
+		if err := parseFlags(flags, flags.Args()[1:], out); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 	}

@@ -94,7 +94,8 @@ tool records the run ID, user, session and completion time in
 `learning/delegations.jsonl` only after hrn returns `ok`. Run IDs mentioned
 in messages or tool output are ineligible. If recording fails, the tool
 still returns the successful result and says the run was not recorded for
-knowledge review. The session and time filters on
+knowledge review; the warning Ada logs gives the run ID and the error as one
+line, with control characters escaped. The session and time filters on
 `ada learn propose` apply to the fact review.
 
 Configure all five project scope fields in `knowledge` and choose `claude` or
