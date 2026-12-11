@@ -121,7 +121,12 @@ func runDelegateHelper() {
 		scanner.Scan() // the cancel message
 		os.Exit(0)
 	}
-	fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":"succeeded-run"}`+"\n", start.AttemptID)
+	runID := "succeeded-run"
+	if id := os.Getenv("ADA_TEST_DELEGATE_RUN_ID"); id != "" {
+		runID = id
+	}
+	quotedRunID, _ := json.Marshal(runID)
+	fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":%s}`+"\n", start.AttemptID, quotedRunID)
 	seq := 3
 	events := []map[string]any(nil)
 	if os.Getenv("ADA_TEST_DELEGATE_EVENTS") != "" {
@@ -134,7 +139,7 @@ func runDelegateHelper() {
 	}
 	{
 		for _, e := range events {
-			line, _ := json.Marshal(map[string]any{"v": 1, "seq": seq, "type": "event", "attempt_id": start.AttemptID, "run_id": "succeeded-run", "event": e})
+			line, _ := json.Marshal(map[string]any{"v": 1, "seq": seq, "type": "event", "attempt_id": start.AttemptID, "run_id": runID, "event": e})
 			fmt.Println(string(line))
 			seq++
 		}
@@ -143,7 +148,7 @@ func runDelegateHelper() {
 	if os.Getenv("ADA_TEST_DELEGATE") == "failed" {
 		status = "failed"
 	}
-	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":"succeeded-run","result":{"status":%q,"backend":"configured","final":"readonly code analysis"}}`+"\n", seq, start.AttemptID, status)
+	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%s,"result":{"status":%q,"backend":"configured","final":"readonly code analysis"}}`+"\n", seq, start.AttemptID, quotedRunID, status)
 	os.Exit(0)
 }
 

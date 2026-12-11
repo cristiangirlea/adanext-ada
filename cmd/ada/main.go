@@ -145,6 +145,17 @@ func main() {
 	}
 }
 
+// parseFlags prints only the usage for -h; a parse error names what was typed, so it reaches the user once, escaped, through main.
+func parseFlags(flags *flag.FlagSet, args []string, out io.Writer) error {
+	flags.SetOutput(io.Discard)
+	err := flags.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		flags.SetOutput(out)
+		flags.Usage()
+	}
+	return err
+}
+
 // printError writes err as escaped lines: one per joined error, so no text inside an error can start a line.
 func printError(w io.Writer, err error) {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
@@ -213,7 +224,6 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		return errors.New(usage)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	flags.SetOutput(out)
 	path := flags.String("config", "", "settings file")
 	var fresh bool
 	var resume string
@@ -230,7 +240,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	default:
 		return errors.New(usage)
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := parseFlags(flags, args[1:], out); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}

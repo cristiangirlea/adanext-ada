@@ -23,7 +23,6 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 	}
 	command := args[0]
 	flags := flag.NewFlagSet("schedule "+command, flag.ContinueOnError)
-	flags.SetOutput(out)
 	flags.StringVar(&path, "config", path, "settings file")
 	var job schedule.Job
 	var script bool
@@ -43,7 +42,7 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 	default:
 		return errors.New(usage)
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := parseFlags(flags, args[1:], out); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
