@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file. The format foll
 - hrn: the result of a delegated run tells Ada which shell commands the run executed and how each ended, and says plainly when it ran no tests or other checks or when that cannot be told, so Ada no longer reports test results a run never produced (#65)
 - approvals: a prompt still waiting when its turn ends, through `/stop`, Ctrl-C, a shutdown or the turn's time limit, is logged as `canceled` with no deciding surface, instead of as denied by that surface; `expired` now means only that the request reached `approvals.timeout`, and `ada chat` no longer prints "Approval expired" when the turn's time limit ended the wait (#66)
 - cli: `-h` after an `ada learn` proposal ID, as in `ada learn reject ID -h`, prints the flags and exits 0 like `-h` anywhere else, instead of ending with an error (#75)
+- learn: a skill measurement that finishes after the system clock was set back, as an NTP correction or a resumed VM can do, is saved instead of being dropped as unsafe, and its worktree and candidate branch are cleaned up as usual (#41)
 
 ### Security
 
