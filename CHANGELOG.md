@@ -26,6 +26,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - chat: `ada chat` shows terminal escape sequences, bidi marks and other invisible characters in an answer as visible escapes, so an answer can no longer move the cursor, rewrite earlier lines or change how a following approval prompt reads; line breaks and tabs print as before (#53)
 - cli: a failed chat turn's error prints on stderr as one escaped line, so a model service's error response can no longer move the cursor or add a fake line; `ada sessions` and `ada profile list` show invisible characters in origins and facts, such as bidi marks, as visible escapes; stored data is unchanged (#60)
+- cli: when any `ada` command fails, its error prints on stderr with escape sequences, bidi marks and line breaks inside it shown as visible escapes, so text an error carries can no longer move the cursor or add a fake line; several errors reported together still get one line each (#72)
 
 ## [0.1.1] - 2026-12-04
 
