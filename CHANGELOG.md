@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file. The format foll
 - approvals: an approval you deny, or one that expires or cannot be answered, now ends the turn; Ada says the action was not run and waits for you, instead of proposing the same work again with other arguments or another tool (#64)
 - channels: `/stop` also drops the messages waiting behind the stopped turn, from every linked channel, so they never come back as new requests, even after a restart; the reply says how many were dropped (#64)
 - hrn: the result of a delegated run tells Ada which shell commands the run executed and how each ended, and says plainly when it ran no tests or other checks or when that cannot be told, so Ada no longer reports test results a run never produced (#65)
+- approvals: a prompt still waiting when its turn ends, through `/stop`, Ctrl-C, a shutdown or the turn's time limit, is logged as `canceled` with no deciding surface, instead of as denied by that surface; `expired` now means only that the request reached `approvals.timeout`, and `ada chat` no longer prints "Approval expired" when the turn's time limit ended the wait (#66)
 
 ### Security
 
