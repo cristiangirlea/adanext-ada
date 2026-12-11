@@ -220,17 +220,26 @@ because Ada decides where the eval runs. `mcp` paths must be absolute, since
 hrn resolves them from that folder, and a top-level key may appear only once
 in any letter case.
 
-Ada prints the full proposed `SKILL.md` before committing it on `ada/skill-<lowercase ID>` in a
-temporary worktree. hrn runs a spec in the folder that holds the spec file
+Ada prints the full proposed `SKILL.md` before committing it in a temporary
+worktree, on a detached HEAD. hrn runs a spec in the folder that holds the spec file
 unless the spec names a `dir`, so Ada passes hrn a private copy of your spec
 with `dir` set to that worktree, and removes the copy afterwards. Your spec
 file is not changed. The evaluated head must match Ada's commit, and the spec
 must be unchanged when the eval ends. Ada prints the
 accepted verdict and reason, records both
 eval IDs and the spec digest, and removes the worktree. The proposal stays
-pending. Only a `better` verdict retains the candidate branch. A repeated
-measure can replace an unchanged Ada branch. A cancellation records no
-new measurement. A completed eval is journaled before Ada takes the
+pending. Only a `better` verdict keeps the candidate, on `ada/skill-<lowercase ID>`.
+A repeated measure leaves an earlier candidate branch in place while it runs:
+when the new result is saved, a `better` one moves the unchanged branch to the
+new commit and any other result removes it; a repeat that fails, is canceled
+or stops without a result keeps the earlier result and its branch, so `keep`
+still works. If the branch is checked out, or another git command holds it,
+when the result arrives, Ada keeps the new commit in its worktree, defers that
+step and retries it on the next command. A cancellation that arrives before
+the result is saved, even while that step or cleanup is deferred, records no
+new measurement, unless cleanup ran out of time while Ada was changing the
+branch: then the next command saves the result. A completed eval is
+journaled before Ada takes the
 learning lock to record it. Recovery saves a finished result for a pending
 proposal before removing its worktree. If removal fails or cleanup times out,
 later loads retry cleanup. The measure command prints the finished verdict and
