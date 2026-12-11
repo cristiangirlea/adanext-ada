@@ -13,6 +13,7 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/internal/terminal"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
 )
@@ -154,7 +155,7 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 	if t.RecordDelegation != nil {
 		user, _ := memory.UserFrom(ctx)
 		if err := t.RecordDelegation(result.RunID, user, approval.SessionFrom(ctx)); err != nil {
-			log.Printf("hrn run %s was not recorded for knowledge review: %v", result.RunID, err)
+			log.Printf("hrn run %s was not recorded for knowledge review: %s", terminal.Field(result.RunID), terminal.Field(err.Error()))
 			text += "\nThis run was not recorded for knowledge review."
 		}
 	}

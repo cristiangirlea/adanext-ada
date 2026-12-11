@@ -237,7 +237,7 @@ func TestSkillListEscapesEachLine(t *testing.T) {
 	if err := printProposals(&out, []learn.Proposal{p}, true); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{terminalField(p.Skill.Name), terminalField(p.Skill.Description), "\n    check\\x1b[2J\n    again\n"} {
+	for _, want := range []string{"a" + bs + "x1b", "b" + bs + "r", "\n    check\\x1b[2J\n    again\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("%q missing %q", out.String(), want)
 		}

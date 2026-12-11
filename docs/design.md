@@ -9,7 +9,9 @@ fails prints its error on stderr as one line with the same characters, line
 breaks included, escaped, and the chat goes on. The default settings path is `adanext-ada/settings.json` under the user
 configuration directory. `ada version` prints the build version. When a command
 fails, `ada` prints its error on stderr with the same characters escaped and
-exits with status 1; several errors reported together get one line each.
+exits with status 1; several errors reported together get one line each. An
+unknown flag or a bad flag value is reported only that way, never on stdout;
+`-h` prints the command's flags on stdout.
 
 A turn adds the user's message to the conversation and sends the conversation
 and configured tool specs to the chat provider. If the model asks for tools,
