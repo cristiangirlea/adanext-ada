@@ -557,7 +557,7 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 	if tip != "" && (p.Measure == nil || tip != p.Measure.Commit) {
 		return result, fmt.Errorf("branch changed outside Ada")
 	}
-	op := measureIntent{Work: "w-" + rand.Text()[:8], Base: base, Started: time.Now().UTC()}
+	op := measureIntent{Work: "w-" + rand.Text()[:8], Base: base, Started: notBefore(time.Now().UTC(), p.Created)}
 	dir := filepath.Join(parent, op.Work)
 	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 		return result, fmt.Errorf("worktree path unavailable")
@@ -672,10 +672,18 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 	if !bytes.Equal(data, current) {
 		return result, fmt.Errorf("eval spec changed during measurement")
 	}
-	op.Outcome = &Measurement{Verdict: report.Verdict, Reason: report.Reason, Base: base, Commit: op.Commit, Branch: p.branch(), Eval: report.Candidate.Eval, BaselineEval: report.Baseline.Eval, SpecSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), At: time.Now().UTC()}
+	op.Outcome = &Measurement{Verdict: report.Verdict, Reason: report.Reason, Base: base, Commit: op.Commit, Branch: p.branch(), Eval: report.Candidate.Eval, BaselineEval: report.Baseline.Eval, SpecSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), At: notBefore(time.Now().UTC(), op.Started)}
 	if err := journal(); err != nil {
 		op.Outcome = nil
 		return result, err
 	}
 	return result, nil
+}
+
+// notBefore keeps stored times in order when the wall clock steps back, which the journal checks rely on.
+func notBefore(t, floor time.Time) time.Time {
+	if t.Before(floor) {
+		return floor
+	}
+	return t
 }
