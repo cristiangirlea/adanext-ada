@@ -21,12 +21,14 @@ All notable changes to this project are documented in this file. The format foll
 - channels: `/stop` also drops the messages waiting behind the stopped turn, from every linked channel, so they never come back as new requests, even after a restart; the reply says how many were dropped (#64)
 - hrn: the result of a delegated run tells Ada which shell commands the run executed and how each ended, and says plainly when it ran no tests or other checks or when that cannot be told, so Ada no longer reports test results a run never produced (#65)
 - approvals: a prompt still waiting when its turn ends, through `/stop`, Ctrl-C, a shutdown or the turn's time limit, is logged as `canceled` with no deciding surface, instead of as denied by that surface; `expired` now means only that the request reached `approvals.timeout`, and `ada chat` no longer prints "Approval expired" when the turn's time limit ended the wait (#66)
+- cli: `-h` after an `ada learn` proposal ID, as in `ada learn reject ID -h`, prints the flags and exits 0 like `-h` anywhere else, instead of ending with an error (#75)
 
 ### Security
 
 - chat: `ada chat` shows terminal escape sequences, bidi marks and other invisible characters in an answer as visible escapes, so an answer can no longer move the cursor, rewrite earlier lines or change how a following approval prompt reads; line breaks and tabs print as before (#53)
 - cli: a failed chat turn's error prints on stderr as one escaped line, so a model service's error response can no longer move the cursor or add a fake line; `ada sessions` and `ada profile list` show invisible characters in origins and facts, such as bidi marks, as visible escapes; stored data is unchanged (#60)
 - cli: when any `ada` command fails, its error prints on stderr with escape sequences, bidi marks and line breaks inside it shown as visible escapes, so text an error carries can no longer move the cursor or add a fake line; several errors reported together still get one line each (#72)
+- cli: an unknown flag or a bad flag value is reported only as that one escaped line on stderr, no longer also on stdout with the name or value as typed; the warning logged when a delegated run cannot be recorded for knowledge review escapes the run ID and the error (#75)
 
 ## [0.1.1] - 2026-12-04
 
