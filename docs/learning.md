@@ -239,8 +239,11 @@ step and retries it on the next command. A cancellation that arrives before
 the result is saved, even while that step or cleanup is deferred, records no
 new measurement, unless cleanup ran out of time while Ada was changing the
 branch: then the next command saves the result. A completed eval is
-journaled before Ada takes the
-learning lock to record it. Recovery saves a finished result for a pending
+journaled before Ada takes the learning lock to record it. If canceled while
+waiting for that lock, Ada clears the outcome under the measure lock so
+recovery only cleans up the run. If clearing the outcome fails, Ada reports
+the write error and the next command can still save the canceled result.
+Recovery saves a finished result for a pending
 proposal before removing its worktree. If removal fails or cleanup times out,
 later loads retry cleanup. The measure command prints the finished verdict and
 reason before a cleanup error. If the repository or checkout has changed and

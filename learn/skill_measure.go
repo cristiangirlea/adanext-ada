@@ -517,6 +517,17 @@ func (tx *transaction) cleanMeasure(ctx context.Context, p *Proposal, op *measur
 	return nil
 }
 
+// If finish couldn't take the learning lock, the measure lock still excludes
+// recovery. Once apply starts it owns cancellation, since the branch may
+// already have changed.
+func (op *measureIntent) cancelFinish(cause error, applyStarted bool, journal func() error) error {
+	if applyStarted {
+		return nil
+	}
+	op.Outcome = nil
+	return errors.Join(cause, journal())
+}
+
 func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOptions) (result Proposal, err error) {
 	if opts.Spec == "" {
 		return result, fmt.Errorf("measure requires -spec FILE")
@@ -644,12 +655,14 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		pending := true
+		applyStarted := false
 		finishErr := s.withUser(user, func(tx *transaction) error {
 			item, e := tx.find(id)
 			if e != nil {
 				return e
 			}
 			pending = item.Status == "pending"
+			applyStarted = true
 			if e := tx.applyMeasurement(clean, ctx, item, &op); e != nil {
 				return e
 			}
@@ -661,9 +674,13 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 			}
 			return nil
 		})
-		if finishErr != nil && pending && op.Outcome != nil && ctx.Err() == nil {
-			result = p
-			result.Measure = op.Outcome
+		if finishErr != nil && pending && op.Outcome != nil {
+			if cause := ctx.Err(); cause == nil {
+				result = p
+				result.Measure = op.Outcome
+			} else {
+				finishErr = errors.Join(finishErr, op.cancelFinish(cause, applyStarted, journal))
+			}
 		}
 		err = errors.Join(err, finishErr)
 	}()
