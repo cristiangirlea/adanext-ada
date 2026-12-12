@@ -17,11 +17,14 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 type Hit struct {
-	Kind    string
+	Kind string
+	// From says who wrote a session message: "the user", "Ada" or "a tool result".
+	From    string
 	Ref     string
 	Time    time.Time
 	Score   float64
@@ -60,16 +63,73 @@ func tokens(ctx context.Context, text string, visit func(string, int)) {
 	}
 }
 
+const (
+	excerptBefore = 100
+	excerptBytes  = 300
+	// excerptCut marks an end where the excerpt leaves out text.
+	excerptCut = "..."
+)
+
+// excerpt quotes up to excerptBytes around pos. The window holds the whole
+// word at pos and is cut at whitespace on both sides, so an identifier such
+// as owner/repo#105 is never shown in part; "..." marks each end where text
+// was left out. Only a word longer than the window is cut inside, on a rune,
+// with "..." joined to the fragment so it cannot read as a whole word.
 func excerpt(text string, pos int) string {
-	start := max(0, pos-100)
+	ws, we := 0, len(text)
+	if i := strings.LastIndexFunc(text[:pos], unicode.IsSpace); i >= 0 {
+		_, size := utf8.DecodeRuneInString(text[i:])
+		ws = i + size
+	}
+	if i := strings.IndexFunc(text[pos:], unicode.IsSpace); i >= 0 {
+		we = pos + i
+	}
+	start := max(0, pos-excerptBefore)
+	if we-ws <= excerptBytes {
+		start = min(max(start, we-excerptBytes), ws)
+	} else {
+		start = max(start, ws)
+	}
 	for start < pos && !utf8.RuneStart(text[start]) {
 		start++
 	}
-	end := min(start+300, len(text))
-	for end < len(text) && !utf8.RuneStart(text[end]) {
+	if start > 0 && start < ws && !spaceBefore(text, start) && !spaceAt(text, start) {
+		// The word at ws is preceded by whitespace, so one is found before it.
+		start += strings.IndexFunc(text[start:ws], unicode.IsSpace)
+	}
+	end := min(start+excerptBytes, len(text))
+	for end > pos && end < len(text) && !utf8.RuneStart(text[end]) {
 		end--
 	}
-	return strings.Clone(strings.Join(strings.Fields(text[start:end]), " "))
+	if end > we && end < len(text) && !spaceBefore(text, end) && !spaceAt(text, end) {
+		end = we + strings.LastIndexFunc(text[we:end], unicode.IsSpace)
+	}
+	quoted := strings.Clone(strings.Join(strings.Fields(text[start:end]), " "))
+	switch {
+	case start > ws:
+		quoted = excerptCut + quoted
+	case strings.TrimSpace(text[:start]) != "":
+		quoted = excerptCut + " " + quoted
+	}
+	switch {
+	case end < we:
+		quoted += excerptCut
+	case strings.TrimSpace(text[end:]) != "":
+		quoted += " " + excerptCut
+	}
+	return quoted
+}
+
+// spaceAt reports whether the rune starting at byte i is whitespace.
+func spaceAt(text string, i int) bool {
+	r, _ := utf8.DecodeRuneInString(text[i:])
+	return unicode.IsSpace(r)
+}
+
+// spaceBefore reports whether the rune ending at byte i is whitespace.
+func spaceBefore(text string, i int) bool {
+	r, _ := utf8.DecodeLastRuneInString(text[:i])
+	return unicode.IsSpace(r)
 }
 
 type candidate struct {
@@ -184,12 +244,19 @@ func (s *Store) sessionDocuments(ctx context.Context, user string, add func(Hit,
 				return false
 			}
 			var blocks []string
+			from := "the user"
+			if r.Message.Role == "assistant" {
+				from = "Ada"
+			}
 			for _, b := range r.Message.Content {
 				if b.Type == "text" || b.Type == "tool_result" {
 					blocks = append(blocks, b.Text)
 				}
+				if b.Type == "tool_result" {
+					from = "a tool result"
+				}
 			}
-			add(Hit{Kind: "session", Ref: fmt.Sprintf("session:%s#%d", id, i), Time: r.Time}, strings.Join(blocks, "\n"))
+			add(Hit{Kind: "session", From: from, Ref: fmt.Sprintf("session:%s#%d", id, i), Time: r.Time}, strings.Join(blocks, "\n"))
 			return true
 		})
 		if err != nil {

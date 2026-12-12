@@ -100,11 +100,11 @@ Q5353LEKVA3HOLER2L3MFLE76V
 $ ada profile -config settings.json list
 Q5353LEKVA3HOLER2L3MFLE76V	Prefers short answers
 $ ada search -config settings.json coffee
-session:20261126T203251-JAYQNJNHDEXU7YR2KSXIH47QDT#4  session  2026-11-26T20:33:14.5433379Z
-Shopping: milk, eggs, coffee beans.
+session:20261126T203251-JAYQNJNHDEXU7YR2KSXIH47QDT#4  session  2026-11-26T20:33:14.5433379Z  excerpt of an earlier message from a tool result
+> Shopping: milk, eggs, coffee beans.
 
-session:20261126T203251-JAYQNJNHDEXU7YR2KSXIH47QDT#5  session  2026-11-26T20:33:14.5433379Z
-Your shopping list in `todo.txt` is: milk, eggs, and coffee beans.
+session:20261126T203251-JAYQNJNHDEXU7YR2KSXIH47QDT#5  session  2026-11-26T20:33:14.5433379Z  excerpt of an earlier message from Ada
+> Your shopping list in `todo.txt` is: milk, eggs, and coffee beans.
 ```
 
 A later `ada chat` within `session_idle` (12 hours by default) continues the same session:
