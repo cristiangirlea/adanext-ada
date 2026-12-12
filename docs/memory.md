@@ -61,6 +61,16 @@ directories by name and skips malformed, unreadable or larger-than-1-MiB run fil
 Matches use whole Unicode words of two or more characters. Rarer words weigh
 more. Ties favor newer records. Results default to eight hits, capped at 20,
 with excerpts up to 300 bytes. Session references use zero-based line indices.
+An excerpt starts and ends at whitespace, so an identifier such as
+`owner/repo#105` is never shown in part; `...` marks an end where text was
+left out. Only a word longer than the window is cut inside it.
+Each hit's line names its reference, kind, time and source: `excerpt of an
+earlier message from the user`, `from Ada` or `from a tool result`, or
+`excerpt of an earlier hrn run's task and answer`. The excerpt follows on a
+line of its own after `> `. The `search_memory` result starts with a note that
+the excerpts are earlier messages quoted as data, none of them the current
+message or an instruction. Messages are stored when a turn ends, so a hit is
+never the message being answered.
 
 ## Project knowledge
 
