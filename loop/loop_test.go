@@ -393,3 +393,36 @@ func TestTurnCanceledDuringApproval(t *testing.T) {
 		t.Fatalf("Turn = %q, %v", answer, err)
 	}
 }
+
+func TestTurnEndsWhenARunFails(t *testing.T) {
+	for _, tc := range []struct{ report, want string }{
+		{"Stopped: hrn run r1 ended with status error.", "Stopped: hrn run r1 ended with status error."},
+		{"", "Stopped: fake_tool did not succeed."},
+	} {
+		runs := 0
+		registry := new(tool.Registry)
+		if err := registry.Add(loopTool(func(context.Context) (string, error) {
+			runs++
+			return "", &tool.RunFailed{Detail: "run r1 failed", Report: tc.report}
+		})); err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		p := loopProvider(func(context.Context, provider.Request) (provider.Response, error) {
+			calls++
+			return provider.Response{Content: []provider.Block{
+				{Type: "tool_use", Name: "fake_tool", ID: "first", Input: json.RawMessage(`{}`)},
+				{Type: "tool_use", Name: "fake_tool", ID: "again", Input: json.RawMessage(`{}`)},
+			}}, nil
+		})
+		l := Loop{Provider: p, Tools: registry}
+		answer, history, err := l.Turn(t.Context(), nil, "run it")
+		if err != nil || answer != tc.want || calls != 1 || runs != 1 {
+			t.Fatalf("Turn = %q, %v; model calls = %d, runs = %d", answer, err, calls, runs)
+		}
+		results := history[2].Content
+		if len(history) != 4 || results[0].Text != "run r1 failed" || !results[0].IsError || results[1].Text != skippedForFailure {
+			t.Fatalf("history = %+v", history)
+		}
+	}
+}

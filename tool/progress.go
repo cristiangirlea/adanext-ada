@@ -193,6 +193,11 @@ func (p *runProgress) clean(text string, limit int) string {
 	return text[:end] + "..."
 }
 
+// quote keeps hrn's text as data on one line, for a report to the user.
+func (p *runProgress) quote(text string) string {
+	return p.clean(strings.Join(strings.Fields(p.redact(text)), " "), failedText)
+}
+
 // redact hides secrets and the home folder, keeping the text's lines.
 func (p *runProgress) redact(text string) string {
 	for _, secret := range p.secrets {

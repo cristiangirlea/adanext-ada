@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ func (b Budget) WithDefaults() Budget {
 const (
 	skippedForMissing = "Skipped: the turn stopped to ask the user for missing facts."
 	skippedForRefusal = "Skipped: the user did not approve an earlier call in this reply."
+	skippedForFailure = "Skipped: a delegated run failed earlier in this reply."
 )
 
 type Loop struct {
@@ -105,6 +107,7 @@ func (l *Loop) Turn(ctx context.Context, history []provider.Message, user string
 		var results []provider.Block
 		var asked *tool.MissingFacts
 		refused := false
+		var failed *tool.RunFailed
 		for _, block := range res.Content {
 			if block.Type == "tool_use" {
 				result := provider.Block{Type: "tool_result", ToolUseID: block.ID}
@@ -116,6 +119,8 @@ func (l *Loop) Turn(ctx context.Context, history []provider.Message, user string
 						result.Text = skippedForMissing
 					case refused:
 						result.Text = skippedForRefusal
+					case failed != nil:
+						result.Text = skippedForFailure
 					}
 				} else {
 					text, err := l.Tools.Run(turnCtx, block.Name, block.Input)
@@ -126,6 +131,9 @@ func (l *Loop) Turn(ctx context.Context, history []provider.Message, user string
 						// A refusal ends the turn: no variant of the call and no other tool may follow it.
 						result.Text, result.IsError, refused = err.Error(), true, true
 						stop = fmt.Sprintf("Not run: %s was not approved. I am waiting for you.", block.Name)
+					case errors.As(err, &failed):
+						// A failed run ends the turn too: a model must not start the work again before the user hears why it failed.
+						result.Text, result.IsError, stop = err.Error(), true, cmp.Or(failed.Report, fmt.Sprintf("Stopped: %s did not succeed.", block.Name))
 					case err != nil:
 						result.Text, result.IsError = err.Error(), true
 						if l.StopOnApproval && errors.Is(err, tool.ErrNoApprover) {

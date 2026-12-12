@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	ranShown = 20
-	ranText  = 200
+	ranShown  = 20
+	ranText   = 200
+	ranErrors = 3
 	// A small model fills a gap in the result with what it expects, so the result says what grounds a claim.
 	checkRule = "Report test, vet, build or format results only from a check tool's output or from the commands listed here. " +
 		`"No error reported" covers the whole command line, not each step in it, and does not show that a test passed. ` +
@@ -48,6 +49,7 @@ type ranLog struct {
 	groups   []ranGroup
 	waiting  int
 	other    map[string]int
+	errors   []string // the last ranErrors errors the run reported
 }
 
 func (l *ranLog) event(e hrnexec.Event) {
@@ -67,6 +69,11 @@ func (l *ranLog) event(e hrnexec.Event) {
 			l.commands = slices.Delete(l.commands, 0, 1)
 		}
 		l.total++
+	case e.Kind == "error":
+		l.errors = append(l.errors, l.cleaner.quote(e.Text))
+		if len(l.errors) > ranErrors {
+			l.errors = slices.Delete(l.errors, 0, 1)
+		}
 	case e.Kind == "tool_call":
 		if l.other == nil {
 			l.other = make(map[string]int)
