@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cristiangirlea/adanext-ada/memory"
 )
 
 // remeasure is a skill measured better once, and a repeat whose eval waits for stamp+".done".
@@ -107,7 +109,7 @@ func (r *remeasure) journalGone(t *testing.T) {
 // A repeat measurement that ends without a result leaves the earlier better result and its branch usable.
 func TestFailedRemeasureKeepsEarlierCandidate(t *testing.T) {
 	for _, commit := range []string{"new", "same"} {
-		for _, how := range []string{"failed", "canceled", "recovered"} {
+		for _, how := range []string{"failed", "canceled", "recovered", "canceled during finish"} {
 			t.Run(commit+" commit "+how, func(t *testing.T) {
 				f := newSkillFixture(t)
 				same := commit == "same"
@@ -122,6 +124,32 @@ func TestFailedRemeasureKeepsEarlierCandidate(t *testing.T) {
 					r.start(t, same, "error")
 					r.cancel()
 					if err := <-r.done; !errors.Is(err, context.Canceled) {
+						t.Fatal(err)
+					}
+				case "canceled during finish":
+					r.start(t, same, "worse")
+					err := f.Memory.WithLearningFiles(func(root *os.Root) error {
+						if err := os.WriteFile(r.stamp+".done", nil, 0600); err != nil {
+							return err
+						}
+						// Wait for the finished outcome so cancellation cannot interrupt the eval.
+						for until := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+							data, err := root.ReadFile(measureJournal(r.p.ID))
+							var op measureIntent
+							if err == nil && json.Unmarshal(data, &op) == nil && op.Outcome != nil {
+								r.cancel()
+								break
+							}
+							if time.Now().After(until) {
+								t.Fatal("repeat outcome was not journaled")
+							}
+						}
+						if err := <-r.done; !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "learning.lock") {
+							t.Fatalf("measure error = %v", err)
+						}
+						return nil
+					})
+					if err != nil {
 						t.Fatal(err)
 					}
 				case "recovered":
@@ -155,6 +183,53 @@ func TestFailedRemeasureKeepsEarlierCandidate(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Recovery still needs the outcome if the branch may have changed or clearing the journal failed.
+func TestCanceledFinishRetainsRecoverableOutcome(t *testing.T) {
+	for _, how := range []string{"apply started", "write failed"} {
+		t.Run(how, func(t *testing.T) {
+			f := newSkillFixture(t)
+			r := measureBetter(t, f, false)
+			r.start(t, false, "worse")
+			err := f.Memory.WithLearningFiles(func(root *os.Root) error {
+				if err := r.finish(t); err == nil || !strings.Contains(err.Error(), "learning.lock") {
+					t.Fatalf("measure error = %v", err)
+				}
+				data, err := root.ReadFile(measureJournal(r.p.ID))
+				if err != nil {
+					return err
+				}
+				var op measureIntent
+				if err := json.Unmarshal(data, &op); err != nil || op.Outcome == nil {
+					t.Fatal("no outcome journaled", err)
+				}
+				write := func() error {
+					if how == "write failed" {
+						return os.ErrPermission
+					}
+					return memory.WriteJSON(root, measureJournal(r.p.ID), op)
+				}
+				err = op.cancelFinish(context.Canceled, how == "apply started", write)
+				if how == "write failed" {
+					if !errors.Is(err, os.ErrPermission) || !errors.Is(err, context.Canceled) {
+						t.Fatalf("cancel error = %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := f.List("owner", true)
+			if err != nil || len(list) != 1 || list[0].Measure == nil || list[0].Measure.Verdict != "worse" || r.tip(t) != "" {
+				t.Fatal("outcome not recovered", list, err)
+			}
+			r.journalGone(t)
+		})
 	}
 }
 
