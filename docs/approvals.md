@@ -45,6 +45,11 @@ call and its result stay in the session, so the next turn knows about it.
 A prompt that is still waiting when the turn itself ends is `canceled`: that
 turn ends the way `/stop` or the turn's time limit ends it, without the
 `Not run` answer.
+A delegated run that ends in an error or a timeout, or a task hrn rejects or
+cannot start, ends the turn as a refusal does, with a report of the run in
+place of the `Not run` answer (see [delegation](design.md#tools-and-delegation)).
+A delegation with `retries` asks for approval in `readonly` mode too, and an
+approval whose summary ends in ` retries=N` covers exactly those restarts.
 
 Only the surface asking the user supplies a decision. Chat history, model
 messages, pages, email and tool output cannot grant approval. [Channel plugins](channels.md) present buttons bound to the original sender, chat and delivery.

@@ -55,6 +55,18 @@ func (e refusedError) Error() string        { return e.text }
 func (e refusedError) Is(target error) bool { return target == ErrRefused }
 func (e refusedError) Unwrap() error        { return e.err }
 
+// RunFailed is a delegated run that did not succeed. The loop ends the turn
+// with Report instead of asking the model again, so the user hears about the
+// failure before anything starts the work again.
+type RunFailed struct {
+	// Detail is the tool result the model and later turns see.
+	Detail string
+	// Report is the turn's answer to the user.
+	Report string
+}
+
+func (e *RunFailed) Error() string { return e.Detail }
+
 type approvedSummaryKey struct{}
 type approvalTimeKey struct{}
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,7 +85,13 @@ func TestMain(m *testing.M) {
 
 func runDelegateHelper() {
 	if marker := os.Getenv("ADA_TEST_DELEGATE_STARTED"); marker != "" {
-		if err := os.WriteFile(marker, nil, 0600); err != nil {
+		// One line per start, so a test can count the runs.
+		f, err := os.OpenFile(marker, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err == nil {
+			_, err = f.WriteString("started\n")
+			err = errors.Join(err, f.Close())
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
@@ -108,7 +115,11 @@ func runDelegateHelper() {
 		fmt.Fprintln(os.Stderr, "unexpected delegation task")
 		os.Exit(2)
 	}
-	switch os.Getenv("ADA_TEST_DELEGATE") {
+	behaviour := os.Getenv("ADA_TEST_DELEGATE")
+	if after := os.Getenv("ADA_TEST_DELEGATE_HANG_AFTER"); after != "" && startsBefore() == after {
+		behaviour = "hang"
+	}
+	switch behaviour {
 	case "rejected":
 		fmt.Println(`{"v":1,"seq":2,"type":"rejected","error":{"code":"denied","message":"no"}}`)
 		os.Exit(0)
@@ -148,8 +159,29 @@ func runDelegateHelper() {
 	if os.Getenv("ADA_TEST_DELEGATE") == "failed" {
 		status = "failed"
 	}
-	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%s,"result":{"status":%q,"backend":"configured","final":"readonly code analysis"}}`+"\n", seq, start.AttemptID, quotedRunID, status)
+	if custom := os.Getenv("ADA_TEST_DELEGATE_STATUS"); custom != "" {
+		status = custom
+	}
+	if after := os.Getenv("ADA_TEST_DELEGATE_OK_AFTER"); after != "" {
+		if startsBefore() == after {
+			status = "ok"
+		}
+	}
+	final := "readonly code analysis"
+	if custom := os.Getenv("ADA_TEST_DELEGATE_FINAL"); custom != "" {
+		final = custom
+	}
+	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%s,"result":{"status":%q,"backend":"configured","final":%s}}`+"\n", seq, start.AttemptID, quotedRunID, status, mustJSON(final))
 	os.Exit(0)
+}
+
+// startsBefore counts the fake hrn runs started before this one.
+func startsBefore() string {
+	data, err := os.ReadFile(os.Getenv("ADA_TEST_DELEGATE_STARTED"))
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprint(strings.Count(string(data), "\n") - 1)
 }
 
 func TestDelegateSchema(t *testing.T) {

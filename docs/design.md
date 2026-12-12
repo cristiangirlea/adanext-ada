@@ -66,8 +66,22 @@ Provider redirects are refused so the request stays on the configured endpoint.
   that need a stronger coding model. The working directory must be within
   `workspace_roots`. Ada starts `hrn exec --protocol v1`, checks the handshake
   and numbered messages, and returns the run ID, status, backend and result
-  text. A status other than `ok` becomes an error result with the status, run
-  ID and final text. Both say what the run executed, from its own event
+  text. A status other than `ok` (an error or a timeout), or a task hrn
+  rejects or cannot run, ends the turn the way a [refused
+  approval](approvals.md#a-refusal-ends-the-turn) does: Ada does not ask the
+  model again in that turn, skips the other tool calls of the same reply, and
+  answers `Stopped: the delegated run did not succeed, and I did not start it
+  again.` with the run ID, status, the last three errors the run reported and
+  its answer, each cleaned like the progress lines below and up to 500 bytes,
+  then `Tell me if you want me to try again.` The model's error result keeps
+  the full status, errors, run ID and final text, so the next turn knows them.
+  The optional `retries` (0 to 2) starts the same task again after a failed
+  run, for when the user asked for retries. A delegation with retries asks
+  for [approval](approvals.md) even in readonly mode, and the count is part of
+  the approval summary (` retries=N`). The turn ends with every attempt's
+  report when all of them fail. A success after a failed attempt lists the
+  earlier attempts above its result, and so does the error of a turn canceled
+  during a later attempt. Both say what the run executed, from its own event
   stream. Its shell commands (`Bash`, `PowerShell`, `shell`, `run_command`,
   `run_shell_command`, `command_execution`, `exec_command`, `local_shell`)
   are listed, the last 20 at most, each joined into one line and cleaned like
