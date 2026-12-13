@@ -111,9 +111,43 @@ gap. Current records that disagree within a kind and topic suppress that
 claim and its suggestion. A tie for latest change with different summaries
 suppresses the change. A failure for the exact run and verification check
 disqualifies that change. Excerpts must fit their line ranges, allowing a
-final line ending. File names are labels only. The reader never scans
-sessions, opens files, calls models, saves a brief or runs a suggestion.
+final line ending. With the inline reader above, file names are labels
+only. The brief builder never scans sessions, calls models, saves a brief or
+runs a suggestion.
 Chat, search and settings are unchanged.
+
+### Read approved Markdown from a project
+
+Use [`memory.ProjectBriefReader`](../memory/brief_sources.go) to load
+selected lines alongside approved `VerifiedChange` and `CheckOutcome`
+summaries. Run the [file and revocation example](../memory/brief_sources_test.go)
+with `go test -count=1 -v -run ExampleProjectBriefReader ./memory`.
+
+1. At approval, bind the scope, topic, project-relative path, inclusive
+   line range and `BriefSource.FileDigest` to the selection. Compute the
+   digest with `sha256.Sum256` over the entire reviewed file, including its
+   original line endings. Store this decision in trusted host state.
+   Never refresh a digest automatically on read.
+2. On each call, the host resolves the linked user, tenant, project,
+   current revision and access. Return `BriefSelection` with that scope,
+   the authorized project's open `*os.Root` and current records, or return
+   `false` on denial or failure. Keep the root open and the snapshot
+   stable during each read. Verify the root belongs to that project,
+   including after restart. The host controls mounts and hard links.
+3. Set `Approved` only for records still authorized. Leave `Value` empty on
+   each `MarkdownExcerpt`. The reader checks the file and fills a copy.
+   Keep the digest zero on run and check summaries. This adapter excludes
+   code excerpts. It reads no session directory and requires no index.
+4. Use the same `Build` and `Reopen` calls as above. Remove withdrawn sources
+   from the selection. A selected file that disappears or changes makes
+   the whole read unavailable. Review edits before approving a replacement.
+   Even edits outside the quoted lines invalidate the old citation.
+
+Each selected file must be a regular UTF-8 Markdown file up to 256 KiB,
+without NUL bytes or bare carriage returns. Rooted reads reject escapes
+and the final component cannot be a symbolic link. A quote preserves
+internal LF or CRLF endings and excludes the final line ending. The usual
+4096-byte quote and 256-record limits apply.
 
 ## Project knowledge
 

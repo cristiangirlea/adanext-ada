@@ -42,6 +42,8 @@ type BriefSource struct {
 	RunID               string
 	Path                string
 	FirstLine, LastLine int
+	// FileDigest pins the entire Markdown file for ProjectBriefReader.
+	FileDigest [sha256.Size]byte `json:",omitzero"`
 }
 
 // BriefEvidence is a selected excerpt or structured summary. Only verified
@@ -90,8 +92,18 @@ func validBriefText(s string) bool {
 	return len(s) <= maxBriefBytes && utf8.ValidString(s) && strings.TrimSpace(s) != ""
 }
 
+func (s BriefSource) validExcerpt() bool {
+	return s.RunID == "" && s.FirstLine > 0 && s.LastLine >= s.FirstLine &&
+		validBriefText(s.Path) && fs.ValidPath(s.Path) && s.Path != "." &&
+		!strings.ContainsAny(s.Path, "\\:") && strings.IndexFunc(s.Path, unicode.IsControl) < 0 &&
+		(s.Kind == CodeExcerpt || strings.EqualFold(path.Ext(s.Path), ".md"))
+}
+
 func (e BriefEvidence) valid() bool {
 	s := e.Source
+	if s.Kind != MarkdownExcerpt && s.FileDigest != ([sha256.Size]byte{}) {
+		return false
+	}
 	if !validBriefText(e.Value) || !validBriefID(s.Topic) {
 		return false
 	}
@@ -108,7 +120,7 @@ func (e BriefEvidence) valid() bool {
 		}
 		return s.Kind == VerifiedChange || e.Value == "failed" || e.Value == "passed"
 	case MarkdownExcerpt, CodeExcerpt:
-		if s.RunID != "" || s.FirstLine <= 0 || s.LastLine < s.FirstLine {
+		if !s.validExcerpt() {
 			return false
 		}
 		// A trailing line ending belongs to the last quoted line.
@@ -117,11 +129,7 @@ func (e BriefEvidence) valid() bool {
 		if strings.Count(strings.TrimSuffix(text, "\n"), "\n") > s.LastLine-s.FirstLine {
 			return false
 		}
-		if !validBriefText(s.Path) || !fs.ValidPath(s.Path) || s.Path == "." ||
-			strings.ContainsAny(s.Path, "\\:") || strings.IndexFunc(s.Path, unicode.IsControl) >= 0 {
-			return false
-		}
-		return s.Kind == CodeExcerpt || strings.EqualFold(path.Ext(s.Path), ".md")
+		return true
 	}
 	return false
 }
