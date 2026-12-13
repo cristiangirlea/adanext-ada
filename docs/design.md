@@ -179,10 +179,14 @@ knowledge review. Ada uses `hrn.path`, `hrn.home`, `hrn.timeout` (default
 `30m`) and the tenant environment used for knowledge search. The maintainer
 runs import, admission and rollback. See [Learning proposals](learning.md).
 
-## Later slices
+## Running Ada as a service
 
-[Channels](channels.md) describes the plugin host and pairing.
-[Scheduled jobs](schedule.md) run prompts or scripts during serve and deliver results to their configured chat.
-[Learning](learning.md) proposes profile facts and reviews delegated runs for project knowledge.
-Isolation (#8) adds stronger execution
-boundaries.
+With `ada serve`, [channels](channels.md) handle pairing and chat delivery,
+[scheduled jobs](schedule.md) run prompts or scripts and [learning](learning.md)
+can propose profile facts and review delegated runs for project knowledge.
+
+Channel plugins and scheduled scripts run as the account running Ada. Pairing controls who
+can talk to Ada. Tool approvals control which actions Ada may start. Neither restricts the
+operating system permissions of those programs.
+[Issue #8](https://github.com/cristiangirlea/adanext-ada/issues/8) tracks isolation through
+adanext-exec.
