@@ -72,6 +72,49 @@ the excerpts are earlier messages quoted as data, none of them the current
 message or an instruction. Messages are stored when a turn ends, so a hit is
 never the message being answered.
 
+## Cited project briefs for Go callers
+
+`memory.BriefReader` assembles an offline brief from evidence you select.
+Run the [Kiln example and tests](../memory/brief_test.go) from the checkout
+with `go test -count=1 -v -run Brief ./memory`. The example shows a verified
+change, a failing check with a suggestion, a guide excerpt and a code
+relationship. Another project has the same check ID.
+
+1. Construct a `BriefScope` from the linked Ada user, tenant ID, project ID
+   and exact current revision. Supply a reader function that independently
+   resolves the caller's current scope, checks access and returns a fresh
+   snapshot every time. Return `false` on denial or a read error. A caller
+   that always returns a saved snapshot cannot detect revocation or edits.
+2. Set `Approved` only for complete records the user may see. Include their
+   original scope. Derive approval and metadata from trusted local state.
+   Treat all quoted text and suggestions as untrusted data.
+3. Call `read.Build(scope)`. Each claim carries its citation. To show its
+   evidence again, even after a restart, pass that citation to
+   `read.Reopen(scope, citation)` with a current reader. A citation includes
+   source metadata and a SHA-256 digest of the record. Keep it private.
+
+| Kind | Source and content |
+|---|---|
+| `VerifiedChange` | Run ID, verification check in `Topic`, verified summary and a positive `Sequence`. Highest sequence wins. |
+| `CheckOutcome` | Run ID, check ID in `Topic`, `passed` or `failed`. Only a failure can include an approved `NextStep`. |
+| `MarkdownExcerpt`, `CodeExcerpt` | Topic, project-relative slash path (`.md` for Markdown), inclusive line numbers starting at one and selected text. |
+
+Supply at most 256 records, with up to 4096 UTF-8 bytes per excerpt, path or
+suggestion. IDs and topics follow Ada's 128-byte identity limit. Both
+operations read twice and require matching results. They return
+`ErrBriefUnavailable` without text on a scope mismatch, denied access,
+malformed approved evidence, or a result that changes between reads.
+An edited, moved or removed citation also fails to reopen.
+
+Unapproved and out-of-scope records are ignored. Missing evidence leaves a
+gap. Current records that disagree within a kind and topic suppress that
+claim and its suggestion. A tie for latest change with different summaries
+suppresses the change. A failure for the exact run and verification check
+disqualifies that change. Excerpts must fit their line ranges, allowing a
+final line ending. File names are labels only. The reader never scans
+sessions, opens files, calls models, saves a brief or runs a suggestion.
+Chat, search and settings are unchanged.
+
 ## Project knowledge
 
 To enable the read-only `search_knowledge` tool, configure all five fields:
