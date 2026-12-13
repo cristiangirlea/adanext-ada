@@ -35,6 +35,93 @@ continuation, Ada extends it back to that turn's user text message.
 origins and first user line. Origins and the first line are printed as data:
 control and invisible format characters appear as escapes such as `\x1b`.
 
+### Repeated session reads
+
+The writer keeps up to 64 decoded metadata files of at most 4 KiB each.
+Reopening still lists the session directories and reads every metadata file,
+including those for other users and jobs. An identical SHA-256 digest lets
+Ada reuse the decoded fields. An unreadable or malformed file stops the lookup.
+
+For windows of up to 40 messages, the writer also keeps up to 64 log
+checkpoints. Each records a byte offset, line number, metadata cutoff and
+SHA-256 digest of previously decoded lines. Ada reads and hashes the prefix
+again before skipping its JSON decoding. A changed prefix, earlier cutoff
+or insufficient remaining history triggers a full scan. Longer windows and
+read-only stores always use the full scan. No message bodies are cached.
+Releasing the writer lock drops both sets of entries. No index is written
+to disk, and the pending append marker and metadata rename still govern recovery.
+
+Run the synthetic benchmarks from the checkout with Go 1.26.10 and two
+logical processors (`GOMAXPROCS=2`).
+
+```sh
+go test -p=1 -parallel=1 -run '^$' -bench 'Benchmark(Reopen|RecentHistory)$' -benchmem -benchtime=60x -count=5 ./memory
+```
+
+For the comparison, copy only `memory/recent_bench_test.go` to an isolated
+export of `0ddca7bdc225ccde9652b882658f41d5ebe857d7`. Build each memory
+test binary once. Run five pairs in the order new/old, new/old, old/new,
+new/old, new/old with 60 iterations per case per run. These are medians
+of per-run means on Windows amd64. Each cell gives microseconds, allocated
+bytes and allocations per lookup. Warm lookups reuse the writer after
+one untimed read. Restart opens, locks and closes a fresh store over the
+same files. History uses a 40-message window and four-message turns with
+tool results.
+
+| Lookup | Before warm | After warm | Before restart | After restart |
+|---|---:|---:|---:|---:|
+| Reopen, 1 session | 233 / 4872 / 75 | 186 / 3472 / 56 | 594 / 8392 / 122 | 520 / 8697 / 125 |
+| Reopen, 5 sessions | 618 / 19375 / 237 | 538 / 10454 / 139 | 1002 / 20706 / 284 | 972 / 18201 / 280 |
+| Reopen, 10 sessions | 1451 / 35999 / 434 | 943 / 17791 / 240 | 1995 / 37330 / 481 | 1315 / 30514 / 474 |
+| Reopen, 25 sessions | 2629 / 82941 / 1021 | 2319 / 39542 / 541 | 2899 / 84356 / 1068 | 3174 / 66851 / 1047 |
+| Reopen, 50 sessions | 6053 / 163410 / 1998 | 5942 / 76116 / 1042 | 6640 / 166920 / 2045 | 5879 / 127765 / 2000 |
+| History, 40 messages | 270 / 50088 / 787 | 290 / 50569 / 789 | 550 / 52551 / 834 | 605 / 53132 / 836 |
+| History, 400 messages | 1054 / 403240 / 7275 | 330 / 83451 / 792 | 1412 / 405701 / 7322 | 1460 / 407104 / 7326 |
+| History, 2000 messages | 4617 / 1967451 / 36111 | 513 / 83470 / 792 | 5004 / 1969906 / 36159 | 5120 / 1971338 / 36163 |
+
+Allocated bytes fell by 95.8% for the longest warm history and 53.4% for
+50 sessions. On Windows the `openOnly` benchmark spent 62,800 bytes just
+opening and closing 50 metadata files through `os.Root`, above the
+49,023-byte budget for a 70% reduction. Keep those access checks. Short
+warm histories took 7% longer. The 25-session warm lookup took 12% less
+time here, but took 22% more in an earlier run before grouping was added.
+An isolated lookup never waits to form a group. On Ubuntu under WSL warm
+bytes fell by 68.6% at 50 sessions. There were costs on restart, including
+a one-session time increase from 31 to 40 microseconds on Ubuntu. Treat
+these results as workload-specific allocation and timing samples.
+
+#### Waiting readers
+
+When the store is busy, up to 64 callers that arrive before the next
+scan can share it. There is no delay to fill the group. Further callers
+use individual scans. Only requests already present when the scan starts
+can reuse it. Each open checks the writer lock under the store mutex,
+selects the latest matching user and job, handles pending appends and
+copies origins. The group rescans remaining requests after a creation,
+origin change or error. Releasing the writer invalidates the stored hints.
+
+A separate paired replay used one session per user with 40 messages
+each. At 25 and 50 users each trial released 16 simultaneous waves after
+one warm-up, measuring each caller from the start of Open through the
+return of History. The table shows medians of five nearest-rank p95
+values in milliseconds. Use `go test -run '^$' -bench '^BenchmarkConcurrentReopen$' -benchtime=16x -count=5 ./memory`
+with two logical processors for a comparable workload. The measurement
+harness rotated user order across waves. The package benchmark uses
+fixed user order. Other tests shared the machine during these trials.
+
+| Platform | Users | Open before / after | Open + History before / after |
+|---|---:|---:|---:|
+| Windows | 25 | 83.06 / 13.20 | 125.67 / 20.12 |
+| Windows | 50 | 317.35 / 30.98 | 384.87 / 45.51 |
+| Ubuntu under WSL | 25 | 7.63 / 0.96 | 12.34 / 4.02 |
+| Ubuntu under WSL | 50 | 24.54 / 1.58 | 33.54 / 9.80 |
+
+At one user two 300-call Windows series gave mixed Open p95 measurements
+(0.61 to 1.00 ms and 1.01 to 1.00 ms). Combined p95 went from 1.51 to
+1.07 ms and 1.07 to 1.09 ms. The two series use the same concurrency at
+one user. A uniform single-user improvement is unproven. These tests do
+not measure resident RAM, model calls or an end-to-end agent response.
+
 ## Profile
 
 `ada profile add "TEXT"` saves a single-line fact for the CLI owner in
@@ -166,4 +253,3 @@ requests and hrn's own calls. Each CLI subcommand accepts `-config FILE`
 before its positional arguments.
 
 The same scope is used to [propose and review project knowledge](learning.md#project-knowledge-from-delegated-runs) from successful delegated runs.
-
