@@ -1,32 +1,59 @@
 # adanext-ada
 
-Ada is a personal agent you reach from the desktop and from chat apps. She keeps conversations
-and a small memory, asks before anything with an effect, runs scheduled jobs, and gets better from
-use only when an evaluation or your yes says a change helps. Coding work is not done here: Ada
-hands it to [hrn](https://github.com/cristiangirlea/harness), which runs it on the agent backends
-you already use, each task on its own branch with checks and a full record.
+Ada is a personal agent for the terminal and chat apps. Use `ada chat` for a conversation
+or `ada serve` to run chat plugins and scheduled jobs. Ada can remember facts, search earlier
+conversations and delegate coding tasks to [hrn](https://github.com/cristiangirlea/harness).
 
-- **Plan and local by default.** Conversation runs on a local model; metered APIs only when you
-  turn them on.
-- **Channels are plugins.** Each chat app is a separate program from
-  [adanext-channels](https://github.com/cristiangirlea/adanext-channels), holding only its own
-  token. Who may talk to Ada is decided here, by pairing.
-- **The operating system is the boundary.** Work a chat or a schedule starts runs isolated, and
-  every command goes through [adanext-exec](https://github.com/cristiangirlea/adanext-exec).
+- **Model access.** Choose a local or hosted model. Metered providers require explicit opt-in.
+- **Chat access.** [Channel plugins](https://github.com/cristiangirlea/adanext-channels) run as
+  separate programs. Ada checks pairing and allowlists to decide who can talk to her.
+- **Execution permissions.** Ada requires approval for tool calls it classifies as writes or sends.
+  For MCP tools, Ada trusts the effect configured for the server. Delegation defaults to
+  `readonly`. A delegation alone does not guarantee a separate branch or passing checks.
+  [Scheduled scripts](docs/schedule.md) run with the permissions of the account running Ada.
+  Only configure programs you trust.
 
 ## Status
 
-Early: the latest release, v0.1.1, is source only, installed with `go install`. The plan is the
-epic, [issue #1](https://github.com/cristiangirlea/adanext-ada/issues/1).
+### Released in v0.1.1
 
-| Works today | Still to come |
+The [latest release](https://github.com/cristiangirlea/adanext-ada/releases/tag/v0.1.1)
+is source only. Install it with `go install` as shown below. The linked guides describe
+the current source, including changes since that release.
+
+| What you can do | Guide |
 |---|---|
-| Chat on a local or hosted model, with tools ([design](docs/design.md)) | Isolation through adanext-exec ([#8](https://github.com/cristiangirlea/adanext-ada/issues/8)) |
-| Sessions, profile facts, search and project knowledge ([memory](docs/memory.md)) | Ada in AdaNext OS and hrn watch ([#9](https://github.com/cristiangirlea/adanext-ada/issues/9)) |
-| Chat-app plugins, pairing and allowlists ([channels](docs/channels.md)) | |
-| Approvals before effects ([approvals](docs/approvals.md)) | |
-| Scheduled jobs ([schedule](docs/schedule.md)) | |
-| Learning proposals behind gates ([learning](docs/learning.md)) | |
+| Chat with a model, use stdio MCP tools and delegate to hrn | [Conversation and tools](docs/design.md) |
+| Resume a session, recall profile facts and search project knowledge | [Memory](docs/memory.md) |
+| Pair a chat account and control who can reach Ada | [Channels](docs/channels.md) |
+| Review requests to write or send a message | [Approvals](docs/approvals.md) |
+| Run recurring prompts and local scripts | [Scheduled jobs](docs/schedule.md) |
+| Review proposed changes to memory and coding skills | [Learning](docs/learning.md) |
+
+### Unreleased on main
+
+Go callers can use [`memory.BriefReader`](docs/memory.md#cited-project-briefs-for-go-callers)
+to build a cited project brief from approved evidence. The caller must supply fresh evidence and
+check access on each read. Reopening a citation fails if the record changed or access was lost.
+
+To include selected Markdown files, use
+[`memory.ProjectBriefReader`](docs/memory.md#read-approved-markdown-from-a-project).
+The host supplies an authorized project root, approved line ranges and file digests.
+Editing even an unquoted line invalidates the selection. Neither reader adds a chat
+command or a desktop view. Run both examples and their tests from a checkout with
+`go test -count=1 -v -run Brief ./memory`.
+
+Ada also reports delegated work in progress. A failed delegation ends the turn with a report
+once any approved retries are exhausted. See [delegation](docs/design.md#tools-and-delegation)
+and the [changelog](CHANGELOG.md).
+
+### Open work
+
+- [Connect selected MCP tools over HTTP](https://github.com/cristiangirlea/adanext-ada/issues/89).
+- [Isolate work through adanext-exec](https://github.com/cristiangirlea/adanext-ada/issues/8).
+- [Bring Ada into AdaNext OS and hrn watch](https://github.com/cristiangirlea/adanext-ada/issues/9).
+
+[Issue #1](https://github.com/cristiangirlea/adanext-ada/issues/1) tracks the full plan.
 
 ## Quick start
 
