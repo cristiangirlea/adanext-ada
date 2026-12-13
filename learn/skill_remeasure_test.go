@@ -23,13 +23,15 @@ type remeasure struct {
 	cancel context.CancelFunc
 }
 
+func setCandidateDate(t *testing.T, date string) {
+	t.Helper()
+	t.Setenv("GIT_AUTHOR_DATE", date)
+	t.Setenv("GIT_COMMITTER_DATE", date)
+}
+
 func measureBetter(t *testing.T, f *skillFixture, sameCommit bool) *remeasure {
 	t.Helper()
-	if sameCommit {
-		// Fixed dates make a repeat's commit the same object as the first one.
-		t.Setenv("GIT_AUTHOR_DATE", "2026-12-01T12:00:00Z")
-		t.Setenv("GIT_COMMITTER_DATE", "2026-12-01T12:00:00Z")
-	}
+	setCandidateDate(t, "2026-12-01T12:00:00Z")
 	r := &remeasure{f: f, p: f.propose(t), done: make(chan error, 1)}
 	first, err := f.MeasureSkill(t.Context(), "owner", r.p.ID, f.opts)
 	if err != nil || first.Measure == nil || first.Measure.Verdict != "better" {
@@ -40,8 +42,8 @@ func measureBetter(t *testing.T, f *skillFixture, sameCommit bool) *remeasure {
 		t.Fatal("first candidate branch missing")
 	}
 	if !sameCommit {
-		// Git dates commits to the second; a later second gives the repeat its own commit.
-		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		// The repeat has the same tree and parent. Give it a distinct Git timestamp.
+		setCandidateDate(t, "2026-12-01T12:00:01Z")
 	}
 	return r
 }
@@ -108,6 +110,9 @@ func (r *remeasure) journalGone(t *testing.T) {
 
 // A repeat measurement that ends without a result leaves the earlier better result and its branch usable.
 func TestFailedRemeasureKeepsEarlierCandidate(t *testing.T) {
+	// Reproducible builds can pin the dates inherited by every git commit.
+	t.Setenv("GIT_AUTHOR_DATE", "2026-03-10T12:23:00Z")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-03-10T12:23:00Z")
 	for _, commit := range []string{"new", "same"} {
 		for _, how := range []string{"failed", "canceled", "recovered", "canceled during finish"} {
 			t.Run(commit+" commit "+how, func(t *testing.T) {
