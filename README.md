@@ -118,6 +118,7 @@ I read `notes/todo.txt`.
 ## Documentation
 
 - [Conversation loop, providers and tools](docs/design.md)
+- [Connect Windows chat to an HTTP MCP server](docs/design.md#platform-mcp-from-windows-chat), including optional read-only services and [reviewed tool results](docs/design.md#reviewed-http-tool-results).
 - [Memory: sessions, profile, search, knowledge](docs/memory.md)
 - [Channels and pairing](docs/channels.md)
 - [Approvals](docs/approvals.md)

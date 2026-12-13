@@ -148,6 +148,78 @@ Provider redirects are refused so the request stays on the configured endpoint.
   requests with JSON-RPC method not found. Ada trusts each configured command
   to uphold its declared effect and stops servers when chat exits.
 
+### Platform MCP from Windows chat
+
+Add an HTTP entry to the existing `mcp_servers` list, substituting the platform's domain.
+
+```json
+{
+  "name": "lab",
+  "url": "https://mcp.example.invalid/mcp",
+  "tools": ["echo"],
+  "effect": "read"
+}
+```
+
+The URL can also name a single server, for example `https://mcp.example.invalid/mcp/health`.
+The corresponding resource metadata must be available at
+`/.well-known/oauth-protected-resource/mcp/health` and name the exact URL.
+The original `/mcp` resource keeps its root metadata URL.
+
+Servers are required by default. For a read-only HTTP entry, add `"optional": true`
+to continue without that server when its address cannot be reached, discovery
+times out or it returns HTTP 502, 503 or 504. Ada reports the configured name
+and omits the tools for this session. Restart chat to retry. A missing grant,
+a declined sign-in, an issuer failure, a missing configured tool or a malformed
+reply still stops startup. The setting does not apply to commands or write tools.
+
+Run `ada chat -config FILE`. Before tool discovery Ada opens the default browser
+for the platform's public `mcp-clients` client. The sign-in uses a loopback form
+callback, PKCE S256 and the `mcp` scope. The access token stays in memory for
+this process, bound to that endpoint. Start a new chat process to sign in again
+after expiry. Background jobs and channel service startup cannot perform this login.
+
+HTTP uses Streamable HTTP with MCP `2025-06-18`. Only explicitly listed tools are
+registered. Each must be discovered. The example exposes `lab__echo` and uses
+the existing read effect. A server entry declares a single effect for all selected
+tools. Choose `write` for operations requiring confirmation. Use separate entries
+for different effects. HTTP entries exclude command, arguments and environment
+settings. Ada handles JSON and response-stream events for its own requests,
+without a separate event subscription or server-initiated requests. Interrupted
+calls are not retried. Ada requests session closure on exit.
+
+#### Reviewed HTTP tool results
+
+A read-only HTTP server can carry a `contracts` object keyed by every configured
+tool name. For example, an entry with `"tools": ["queue"]` can include
+
+```json
+{
+  "contracts": {
+    "queue": {
+      "description": "Read the queue size.",
+      "unsigned": ["count"],
+      "booleans": ["ready"],
+      "choices": {"state": ["up", "down"]}
+    }
+  }
+}
+```
+
+The description must match exactly at discovery. A change stops registration,
+including for an optional server. No replacement description is printed.
+For each successful call Ada reads only `structuredContent`. It returns a new
+JSON object with exactly the listed fields. Missing, null, duplicate, unexpected
+or incorrectly typed fields cause a generic error. Integers must fit uint64,
+booleans must be JSON booleans and choices must match a reviewed string.
+Plain text blocks never supply the answer for these tools. This check covers
+the declared output format. It cannot verify the truth of a measurement or
+the caller's entitlement. Input schemas are outside this check.
+
+This is opt-in for existing client settings. Without `contracts`, Ada retains
+the original text behavior. To change a contract, review the server and update
+the settings before restarting chat.
+
 ## Budgets
 
 Each turn defaults to 25 model calls, 200,000 input and output tokens
