@@ -1,5 +1,11 @@
 # adanext-ada
 
+**Problem.** Coding agents can finish a task, but the context, commands, and check results are hard to recover when you pick the work up later.
+
+**Who it’s for.** Developers juggling several repositories who want to resume work from the terminal or a chat app.
+
+**When to use it.** Keep using Codex or Claude Code for coding. Ada keeps the conversation, delegates through Harness, reports the run's checks, and asks before actions it classifies as writes or sends.
+
 Ada is a personal agent for the terminal and chat apps. Use `ada chat` for a conversation
 or `ada serve` to run chat plugins and scheduled jobs. Ada can remember facts, search earlier
 conversations and delegate coding tasks to [hrn](https://github.com/cristiangirlea/harness).
