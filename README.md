@@ -33,7 +33,9 @@ the current source, including changes since that release.
 ### Unreleased on main
 
 Go callers can use [`memory.BriefReader`](docs/memory.md#cited-project-briefs-for-go-callers)
-to build a cited project brief from approved evidence. The caller must supply fresh evidence and
+to build a cited project brief from approved evidence. The current source also lets Go callers select the
+newest approved check by trusted run order. It reports missing or conflicting outcomes
+separately rather than substituting an older pass. The caller must supply fresh evidence and
 check access on each read. Reopening a citation fails if the record changed or access was lost.
 
 To include selected Markdown files, use
@@ -57,14 +59,15 @@ and the [changelog](CHANGELOG.md).
 
 ## Quick start
 
-You need Go as pinned in `go.mod` and a model endpoint. A local OpenAI-compatible server (for
+For a conversation, you need Go and a model endpoint. A source build uses the Go version
+in `go.mod`. A local OpenAI-compatible server (for
 example llama.cpp's `llama-server`) needs no key and no billing.
 
 1. Install a release, or build from a clone. `go install` writes to `$(go env GOBIN)`, or
    `$(go env GOPATH)/bin` when that is empty; that folder must be on your PATH.
 
    ```bash
-   go install github.com/cristiangirlea/adanext-ada/cmd/ada@latest
+   go install github.com/cristiangirlea/adanext-ada/cmd/ada@v0.1.1
    ada version
 
    go build ./cmd/ada            # in a clone: writes ada, or ada.exe on Windows
