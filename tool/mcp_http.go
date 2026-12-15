@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,17 @@ func MCPStatusError(status int) error {
 	return fmt.Errorf("HTTP %d", status)
 }
 
+var platformEndpoint = regexp.MustCompile("^https://mcp[.]([a-z0-9][a-z0-9.-]+[a-z0-9])/mcp(?:/[a-z][a-z0-9-]{0,62})?$")
+
+// PlatformIssuer returns the identity host and realm for a configured MCP endpoint.
+func PlatformIssuer(endpoint string) (string, error) {
+	match := platformEndpoint.FindStringSubmatch(endpoint)
+	if match == nil {
+		return "", errors.New("expected a platform URL like https://mcp.example.invalid/mcp")
+	}
+	return "https://auth." + match[1] + "/realms/mcp", nil
+}
+
 func (cfg MCPConfig) validateHTTP() error {
 	if cfg.Name == "" || cfg.Command != "" || len(cfg.Args) != 0 || len(cfg.Env) != 0 {
 		return errors.New("HTTP MCP requires a name and URL without process settings")
@@ -46,6 +58,11 @@ func (cfg MCPConfig) validateHTTP() error {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(cfg.URL, "#") ||
 		(u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
 		return errors.New("MCP requires HTTPS or loopback HTTP without user information, query or fragment")
+	}
+	if cfg.HTTPClient == nil {
+		if _, err := PlatformIssuer(cfg.URL); err != nil {
+			return err
+		}
 	}
 	if len(cfg.Tools) == 0 {
 		return errors.New("HTTP MCP requires an explicit tools list")

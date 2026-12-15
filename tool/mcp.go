@@ -112,7 +112,7 @@ func (r *Registry) AddMCP(ctx context.Context, cfg MCPConfig) error {
 	}()
 	if cfg.URL != "" {
 		if cfg.HTTPClient == nil {
-			return fmt.Errorf("MCP server %q requires interactive sign-in", cfg.Name)
+			return fmt.Errorf("MCP server %q requires interactive sign-in with ada chat and cannot start in ada serve", cfg.Name)
 		}
 		client.remote = newMCPHTTP(cfg)
 		if err := initializeMCP(ctx, client.remote); err != nil {

@@ -8,14 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
-	"github.com/cristiangirlea/adanext-ada/tool"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cristiangirlea/adanext-ada/tool"
 )
 
 func TestMCPBrowserLogin(t *testing.T) {
@@ -127,19 +127,19 @@ func checkLogin(t *testing.T, path, mode string) {
 }
 
 func TestMCPPlatformIssuer(t *testing.T) {
-	if got, err := platformIssuer("https://mcp.example.invalid/mcp/service-health"); err != nil || got != "https://auth.example.invalid/realms/mcp" {
+	if got, err := tool.PlatformIssuer("https://mcp.example.invalid/mcp/service-health"); err != nil || got != "https://auth.example.invalid/realms/mcp" {
 		t.Error("missing server path")
 	}
 	for _, suffix := range []string{"/", "/Server", "/one/two", "/one?query", "/one#fragment"} {
-		if _, err := platformIssuer("https://mcp.example.invalid/mcp" + suffix); err == nil {
+		if _, err := tool.PlatformIssuer("https://mcp.example.invalid/mcp" + suffix); err == nil {
 			t.Error("expected invalid path")
 		}
 	}
-	if got, err := platformIssuer("https://mcp.example.invalid/mcp"); err != nil || got != "https://auth.example.invalid/realms/mcp" {
+	if got, err := tool.PlatformIssuer("https://mcp.example.invalid/mcp"); err != nil || got != "https://auth.example.invalid/realms/mcp" {
 		t.Fatalf("issuer: %q, %v", got, err)
 	}
 	for _, u := range []string{"http://mcp.example.invalid/mcp", "https://example.invalid/mcp", "https://mcp.example.invalid/else", "https://mcp.example.invalid/mcp?q=q"} {
-		if _, err := platformIssuer(u); err == nil {
+		if _, err := tool.PlatformIssuer(u); err == nil {
 			t.Error("invalid endpoint accepted")
 		}
 	}
@@ -183,7 +183,7 @@ func TestMCPOptionalMetadataBodyTimeout(t *testing.T) {
 		{Name: "main", URL: "https://mcp.example.invalid/mcp/main", Tools: []string{"status"}, Effect: tool.Read},
 	}
 	var log strings.Builder
-	err := prepareServers(t.Context(), &servers, &log, func(ctx context.Context, endpoint, _ string, _ func(string) error) (*http.Client, error) {
+	err := prepareServers(t.Context(), &servers, &log, true, func(ctx context.Context, endpoint, _ string, _ func(string) error) (*http.Client, error) {
 		if strings.HasSuffix(endpoint, "/opt") {
 			c := mcpClient()
 			c.Timeout = 500 * time.Millisecond

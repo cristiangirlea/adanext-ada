@@ -7,6 +7,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- memory: Go callers can select the newest approved checks for a project brief by run order and show missing or conflicting outcomes separately (#104).
+- memory: Go callers can select approved Markdown lines alongside run summaries in a project brief. Reopening a citation rechecks access. Markdown selections also require the approved whole-file digest (#94).
+- memory: Go callers can supply approved excerpts and run or check summaries to build an offline project brief, then reopen its citations after a fresh access and revision check (#90)
 - hrn: a delegated run shows its run ID and progress while it runs, on stderr in `ada chat` and as at most four replies per run in a channel; each line is one tool call or command, with likely credentials replaced by `[redacted]` (#36)
 - answers: when an answer needs a fact Ada was not given, such as a price, an address or a date, she asks for it instead of guessing; a scheduled job then sends its chat a short notice of what to add to its prompt, not the answer, and its run is recorded as `needs input` (#46)
 

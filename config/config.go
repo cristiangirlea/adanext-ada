@@ -381,6 +381,11 @@ func build(s Settings, getenv func(string) string, mcpStartupTimeout time.Durati
 	}
 	var unavailable []string
 	for _, server := range s.MCPServers {
+		// Non-interactive startup cannot acquire a browser session.
+		if server.Optional && server.URL != "" && server.HTTPClient == nil {
+			unavailable = append(unavailable, server.Name)
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), mcpStartupTimeout)
 		err := registry.AddMCP(ctx, server)
 		cancel()

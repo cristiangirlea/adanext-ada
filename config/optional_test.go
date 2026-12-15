@@ -11,6 +11,38 @@ import (
 	"github.com/cristiangirlea/adanext-ada/tool"
 )
 
+func TestMCPNoninteractiveStartup(t *testing.T) {
+	s, err := Load(settingsFile(t, `{`+basic+`,"mcp_servers":[{"name":"lab","url":"https://mcp.example.invalid/mcp","tools":["status"],"effect":"read"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.DataDir = t.TempDir()
+	if app, err := Build(s, nil); app != nil || err == nil || !strings.Contains(err.Error(), "ada chat") {
+		t.Fatal("required server should explain interactive login")
+	}
+	s.MCPServers[0].Optional = true
+	app, err := Build(s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Tools.Close()
+	defer app.Store.Close()
+	if strings.Join(app.UnavailableMCP, ",") != "lab" {
+		t.Fatal("expected unavailable server diagnostic")
+	}
+	if _, err := app.Tools.Run(t.Context(), "lab__status", json.RawMessage("{}")); err == nil {
+		t.Fatal("optional server should be absent without login")
+	}
+}
+
+func TestMCPSettingsRequirePlatformURL(t *testing.T) {
+	for _, endpoint := range []string{"http://127.0.0.1:8080/mcp", "http://[::1]:8080/mcp", "https://example.invalid/mcp", "https://mcp.example.invalid/other"} {
+		if _, err := Load(settingsFile(t, `{`+basic+`,"mcp_servers":[{"name":"lab","url":"`+endpoint+`","tools":["status"],"effect":"read","optional":true}]}`)); err == nil {
+			t.Errorf("accepted unsupported platform URL %s", endpoint)
+		}
+	}
+}
+
 func TestOptionalPlatformServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -74,11 +106,13 @@ func TestOptionalPlatformServer(t *testing.T) {
 		{"invalid", "/broken", true, false}, {"missing", "/missing", true, false}, {"both", "/healthy", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := Load(settingsFile(t, `{`+basic+`,"mcp_servers":[{"name":"a","url":"`+srv.URL+`/healthy","tools":["status"],"effect":"read"},{"name":"b","url":"`+srv.URL+tc.path+`","tools":["status"],"effect":"read","optional":`+map[bool]string{true: "true", false: "false"}[tc.optional]+`}]}`))
+			s, err := Load(settingsFile(t, `{`+basic+`,"mcp_servers":[{"name":"a","url":"https://mcp.example.invalid/mcp/a","tools":["status"],"effect":"read"},{"name":"b","url":"https://mcp.example.invalid/mcp/b","tools":["status"],"effect":"read","optional":`+map[bool]string{true: "true", false: "false"}[tc.optional]+`}]}`))
 			if err != nil {
 				t.Fatal(err)
 			}
 			s.DataDir = t.TempDir()
+			s.MCPServers[0].URL = srv.URL + "/healthy"
+			s.MCPServers[1].URL = srv.URL + tc.path
 			for i := range s.MCPServers {
 				s.MCPServers[i].HTTPClient = srv.Client()
 			}
@@ -119,6 +153,7 @@ func TestOptionalPlatformServer(t *testing.T) {
 		})
 	}
 }
+
 func TestOptionalServerSettings(t *testing.T) {
 	for _, server := range []tool.MCPConfig{
 		{Name: "stdio", Command: "unused", Effect: tool.Read, Optional: true},

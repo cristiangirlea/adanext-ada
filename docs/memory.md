@@ -72,6 +72,115 @@ the excerpts are earlier messages quoted as data, none of them the current
 message or an instruction. Messages are stored when a turn ends, so a hit is
 never the message being answered.
 
+## Cited project briefs for Go callers
+
+`memory.BriefReader` assembles an offline brief from evidence you select.
+Run the [Kiln example and tests](../memory/brief_test.go) from the checkout
+with `go test -count=1 -v -run Brief ./memory`. The example shows a verified
+change, a failing check with a suggestion, a guide excerpt and a code
+relationship. Another project has the same check ID.
+
+1. Construct a `BriefScope` from the linked Ada user, tenant ID, project ID
+   and exact current revision. Supply a reader function that independently
+   resolves the caller's current scope, checks access and returns a fresh
+   snapshot every time. Return `false` on denial or a read error. A caller
+   that always returns a saved snapshot cannot detect revocation or edits.
+2. Set `Approved` only for complete records the user may see. Include their
+   original scope. Derive approval and metadata from trusted local state.
+   Treat all quoted text and suggestions as untrusted data.
+3. Call `read.Build(scope)`. Each claim carries its citation. To show its
+   evidence again, even after a restart, pass that citation to
+   `read.Reopen(scope, citation)` with a current reader. A citation includes
+   source metadata and a SHA-256 digest of the record. Keep it private.
+
+| Kind | Source and content |
+|---|---|
+| `VerifiedChange` | Run ID, verification check in `Topic`, verified summary and a positive `Sequence`. Highest sequence wins. |
+| `CheckOutcome` | Run ID, check ID in `Topic`, `passed` or `failed`. Only a failure can include an approved `NextStep`. |
+| `MarkdownExcerpt`, `CodeExcerpt` | Topic, project-relative slash path (`.md` for Markdown), inclusive line numbers starting at one and selected text. |
+
+Supply at most 256 records, with up to 4096 UTF-8 bytes per excerpt, path or
+suggestion. IDs and topics follow Ada's 128-byte identity limit. Both
+operations read twice and require matching results. They return
+`ErrBriefUnavailable` without text on a scope mismatch, denied access,
+malformed approved evidence, or a result that changes between reads.
+An edited, moved or removed citation also fails to reopen.
+
+Unapproved and out-of-scope records are ignored. Missing evidence leaves a
+gap. Current records that disagree within a kind and topic suppress that
+claim and its suggestion. A tie for latest change with different summaries
+suppresses the change. A failure for the exact run and verification check
+disqualifies that change. Excerpts must fit their line ranges, allowing a
+final line ending. With the inline reader above, file names are labels
+only. The brief builder never scans sessions, calls models, saves a brief or
+runs a suggestion.
+Chat, search and settings are unchanged.
+
+### Read approved Markdown from a project
+
+Use [`memory.ProjectBriefReader`](../memory/brief_sources.go) to load
+selected lines alongside approved `VerifiedChange` and `CheckOutcome`
+summaries. Run the [file and revocation example](../memory/brief_sources_test.go)
+with `go test -count=1 -v -run ExampleProjectBriefReader ./memory`.
+
+1. At approval, bind the scope, topic, project-relative path, inclusive
+   line range and `BriefSource.FileDigest` to the selection. Compute the
+   digest with `sha256.Sum256` over the entire reviewed file, including its
+   original line endings. Store this decision in trusted host state.
+   Never refresh a digest automatically on read.
+2. On each call, the host resolves the linked user, tenant, project,
+   current revision and access. Return `BriefSelection` with that scope,
+   the authorized project's open `*os.Root` and current records, or return
+   `false` on denial or failure. Keep the root open and the snapshot
+   stable during each read. Verify the root belongs to that project,
+   including after restart. The host controls mounts and hard links.
+3. Set `Approved` only for records still authorized. Leave `Value` empty on
+   each `MarkdownExcerpt`. The reader checks the file and fills a copy.
+   Keep the digest zero on run and check summaries. This adapter excludes
+   code excerpts. It reads no session directory and requires no index.
+4. Use the same `Build` and `Reopen` calls as above. Remove withdrawn sources
+   from the selection. A selected file that disappears or changes makes
+   the whole read unavailable. Review edits before approving a replacement.
+   Even edits outside the quoted lines invalidate the old citation.
+
+Each selected file must be a regular UTF-8 Markdown file up to 256 KiB,
+without NUL bytes or bare carriage returns. Rooted reads reject escapes
+and the final component cannot be a symbolic link. A quote preserves
+internal LF or CRLF endings and excludes the final line ending. The usual
+4096-byte quote and 256-record limits apply.
+
+### Select checks from multiple runs
+
+When the host has a history of checks, call
+[`memory.SelectBriefChecks`](../memory/brief_checks.go) **inside** the
+`BriefReader` or `ProjectBriefReader` callback. Resolve the current scope and
+permissions on every call, including reopening a saved citation. Return
+`false` on denial, errors or incomplete history. Never cache the selection
+as proof of access. The helper has no access to the project or session store.
+
+- Pass the full set of approved changes and excerpts in `records`. Put every
+  check in `checks` as an `OrderedCheck` with its approved `CheckOutcome`
+  evidence. Include even superseded failures. A failed or missing result
+  disqualifies a change for that exact run and topic even after a later pass.
+  The host must verify changes independently. The helper never verifies text.
+- Give every check from one run the same positive `Order` from trusted host
+  state. Larger means newer. File order and run names cannot establish time.
+  The 256-record limit covers both slices together before filtering. The
+  helper ignores unapproved and foreign records. If access loss would hide
+  newer work, withhold the brief instead of supplying an older subset.
+- For a known check with no result, pass an empty `Value` and no suggestion.
+  Each topic uses only its highest order. If results or suggestions at that
+  order disagree, the topic appears in `Conflicting`. Otherwise a missing
+  result appears in `Unresolved`. Equivalent tied checks use the smallest
+  run ID for a stable citation.
+- Supply only the returned `Records` to the reader. The two sorted topic
+  lists are separate status information without verified claims. Display
+  them only while their snapshot and permissions remain current. The
+  reader's two reads compare claims and do not validate these lists.
+
+Run the [example](../memory/brief_checks_test.go) with
+`go test -count=1 -v -run ExampleSelectBriefChecks ./memory`.
+
 ## Project knowledge
 
 To enable the read-only `search_knowledge` tool, configure all five fields:

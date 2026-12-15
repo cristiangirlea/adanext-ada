@@ -3,7 +3,8 @@
 One Go module: Ada's conversation loop, model provider layer, sessions and memory, the host for
 channel plugins (pairing, allowlists, delivery), approvals, scheduled jobs and learning
 proposals. Coding work is delegated to hrn (cristiangirlea/harness); chat apps are plugins from
-cristiangirlea/adanext-channels; commands go through cristiangirlea/adanext-exec.
+cristiangirlea/adanext-channels. Scheduled scripts run directly under the Ada account.
+Issue #8 tracks command isolation through cristiangirlea/adanext-exec.
 
 Issue #1 is the epic and lists the slices in order; take one slice per branch. `docs/` describes
 the behaviour that is built; the open slices' issues are the design for the rest.

@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -80,24 +79,15 @@ func readMCPJSONWithClient(ctx context.Context, client *http.Client, address str
 	return nil
 }
 
-// The platform's public PKCE client uses a separate identity host.
-func platformIssuer(endpoint string) (string, error) {
-	match := regexp.MustCompile("^https://mcp[.]([a-z0-9][a-z0-9.-]+[a-z0-9])/mcp(?:/[a-z][a-z0-9-]{0,62})?$").FindStringSubmatch(endpoint)
-	if match == nil {
-		return "", errors.New("expected a platform URL like https://mcp.example.invalid/mcp")
-	}
-	return "https://auth." + match[1] + "/realms/mcp", nil
-}
-
 func reportUnavailableMCP(w io.Writer, name string) {
 	fmt.Fprintf(w, "Optional MCP server %q unavailable. Its tools are disabled for this session.\n", terminalField(name))
 }
 
 func signInChatServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics io.Writer) error {
-	return prepareServers(ctx, servers, diagnostics, mcpSignIn)
+	return prepareServers(ctx, servers, diagnostics, runtime.GOOS == "windows", mcpSignIn)
 }
 
-func prepareServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics io.Writer, signIn func(context.Context, string, string, func(string) error) (*http.Client, error)) error {
+func prepareServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics io.Writer, browserSupported bool, signIn func(context.Context, string, string, func(string) error) (*http.Client, error)) error {
 	ready := make([]tool.MCPConfig, 0, len(*servers))
 	for _, cfg := range *servers {
 		if err := cfg.Validate(); err != nil {
@@ -107,14 +97,21 @@ func prepareServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics 
 			ready = append(ready, cfg)
 			continue
 		}
-		issuer, err := platformIssuer(cfg.URL)
+		issuer, err := tool.PlatformIssuer(cfg.URL)
 		if err != nil {
 			return err
 		}
-		open := func(start string) error {
-			if runtime.GOOS != "windows" {
-				return errors.New("platform browser sign-in currently requires Windows")
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !browserSupported {
+			if cfg.Optional {
+				reportUnavailableMCP(diagnostics, cfg.Name)
+				continue
 			}
+			return errors.New("platform browser sign-in currently requires Windows")
+		}
+		open := func(start string) error {
 			// Only the disposable loopback start address reaches the command line.
 			program := filepath.Join(os.Getenv("SystemRoot"), "System32", "rundll32.exe")
 			cmd := exec.Command(program, "url.dll,FileProtocolHandler", start)
@@ -140,6 +137,9 @@ func prepareServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics 
 				continue
 			}
 			return err
+		}
+		if cfg.HTTPClient == nil {
+			return errors.New("platform sign-in returned no HTTP client")
 		}
 		ready = append(ready, cfg)
 	}

@@ -177,7 +177,17 @@ Run `ada chat -config FILE`. Before tool discovery Ada opens the default browser
 for the platform's public `mcp-clients` client. The sign-in uses a loopback form
 callback, PKCE S256 and the `mcp` scope. The access token stays in memory for
 this process, bound to that endpoint. Start a new chat process to sign in again
-after expiry. Background jobs and channel service startup cannot perform this login.
+after expiry. Settings accept platform addresses of the form
+`https://mcp.example.invalid/mcp` or `https://mcp.example.invalid/mcp/<slug>`.
+Ada validates the address before opening a browser.
+
+Background jobs and channel service startup cannot perform this login.
+When `ada serve` builds the tool registry, it reports and omits optional HTTP
+servers. Required HTTP servers stop startup. Use interactive chat on Windows
+for those tools. On other operating systems chat also omits optional HTTP servers
+before discovery and stops for required ones. Once browser sign-in begins, a
+cancellation or the ten-minute sign-in deadline stops chat even for an optional
+server. This deadline is separate from the discovery timeout.
 
 HTTP uses Streamable HTTP with MCP `2025-06-18`. Only explicitly listed tools are
 registered. Each must be discovered. The example exposes `lab__echo` and uses
@@ -251,10 +261,14 @@ knowledge review. Ada uses `hrn.path`, `hrn.home`, `hrn.timeout` (default
 `30m`) and the tenant environment used for knowledge search. The maintainer
 runs import, admission and rollback. See [Learning proposals](learning.md).
 
-## Later slices
+## Running Ada as a service
 
-[Channels](channels.md) describes the plugin host and pairing.
-[Scheduled jobs](schedule.md) run prompts or scripts during serve and deliver results to their configured chat.
-[Learning](learning.md) proposes profile facts and reviews delegated runs for project knowledge.
-Isolation (#8) adds stronger execution
-boundaries.
+With `ada serve`, [channels](channels.md) handle pairing and chat delivery,
+[scheduled jobs](schedule.md) run prompts or scripts and [learning](learning.md)
+can propose profile facts and review delegated runs for project knowledge.
+
+Channel plugins and scheduled scripts run as the account running Ada. Pairing controls who
+can talk to Ada. Tool approvals control which actions Ada may start. Neither restricts the
+operating system permissions of those programs.
+[Issue #8](https://github.com/cristiangirlea/adanext-ada/issues/8) tracks isolation through
+adanext-exec.
