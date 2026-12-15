@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -19,6 +20,13 @@ import (
 const mcpVersion = "2025-06-18"
 
 type MCPConfig struct {
+	Contracts MCPContracts `json:"contracts,omitempty"`
+	Optional  bool         `json:"optional,omitempty"`
+	URL       string       `json:"url,omitempty"`
+	Tools     []string     `json:"tools,omitempty"`
+	// HTTPClient is provided after interactive sign-in, never decoded from settings.
+	HTTPClient *http.Client `json:"-"`
+
 	Name    string            `json:"name"`
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
@@ -27,8 +35,20 @@ type MCPConfig struct {
 }
 
 func (cfg MCPConfig) Validate() error {
+	if err := cfg.validateContracts(); err != nil {
+		return err
+	}
+	if cfg.Optional && (cfg.URL == "" || cfg.Effect != Read) {
+		return fmt.Errorf("optional MCP servers require read-only HTTP")
+	}
 	if cfg.Effect != Read && cfg.Effect != Write {
 		return fmt.Errorf("MCP server %q must declare effect read or write", cfg.Name)
+	}
+	if cfg.URL != "" {
+		return cfg.validateHTTP()
+	}
+	if len(cfg.Tools) != 0 || cfg.HTTPClient != nil {
+		return fmt.Errorf("MCP HTTP options require a URL")
 	}
 	if cfg.Name == "" || cfg.Command == "" {
 		return fmt.Errorf("MCP server requires a name and command")
@@ -41,6 +61,7 @@ type mcpClient struct {
 	gate   chan struct{}
 	mu     sync.Mutex
 	proc   *mcpProcess
+	remote *mcpHTTP
 	closed bool
 }
 
@@ -81,6 +102,7 @@ func (r *Registry) AddMCP(ctx context.Context, cfg MCPConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	cfg.Contracts = cfg.Contracts.clone()
 	client := &mcpClient{cfg: cfg, gate: make(chan struct{}, 1)}
 	keep := false
 	defer func() {
@@ -88,9 +110,25 @@ func (r *Registry) AddMCP(ctx context.Context, cfg MCPConfig) error {
 			_ = client.Close()
 		}
 	}()
+	if cfg.URL != "" {
+		if cfg.HTTPClient == nil {
+			return fmt.Errorf("MCP server %q requires interactive sign-in with ada chat and cannot start in ada serve", cfg.Name)
+		}
+		client.remote = newMCPHTTP(cfg)
+		if err := initializeMCP(ctx, client.remote); err != nil {
+			return fmt.Errorf("connect MCP server %q: %w", cfg.Name, err)
+		}
+	}
 	tools, err := client.listTools(ctx, cfg.Name)
 	if err != nil {
 		return fmt.Errorf("load MCP tools from %q: %w", cfg.Name, err)
+	}
+	if cfg.URL != "" {
+		for _, want := range cfg.Tools {
+			if !slices.ContainsFunc(tools, func(t mcpTool) bool { return t.name == want }) {
+				return fmt.Errorf("MCP server %q did not list configured tool %q", cfg.Name, want)
+			}
+		}
 	}
 	pending := new(Registry)
 	for _, t := range tools {
@@ -146,6 +184,9 @@ func startMCP(cfg MCPConfig) (*mcpProcess, error) {
 }
 
 func (c *mcpClient) Close() error {
+	if c.remote != nil {
+		return c.remote.close()
+	}
 	c.mu.Lock()
 	c.closed = true
 	p := c.proc
@@ -176,6 +217,9 @@ func (c *mcpClient) rpc(ctx context.Context, method string, params, result any) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if c.remote != nil {
+		return c.remote.rpc(ctx, method, params, result)
+	}
 	p, err := c.process(ctx)
 	if err != nil {
 		return err
@@ -204,7 +248,7 @@ func (c *mcpClient) process(ctx context.Context) (*mcpProcess, error) {
 	}
 	c.proc = p
 	c.mu.Unlock()
-	if err := p.initialize(ctx); err != nil {
+	if err := initializeMCP(ctx, p); err != nil {
 		p.close()
 		return nil, err
 	}
@@ -281,7 +325,11 @@ func (p *mcpProcess) rpc(ctx context.Context, method string, params, result any)
 	return fmt.Errorf("read MCP %s response: %w", method, err)
 }
 
-func (p *mcpProcess) initialize(ctx context.Context) error {
+type mcpRPC interface {
+	rpc(context.Context, string, any, any) error
+}
+
+func initializeMCP(ctx context.Context, p mcpRPC) error {
 	params := map[string]any{
 		"protocolVersion": mcpVersion,
 		"capabilities":    struct{}{},
@@ -319,8 +367,14 @@ func (c *mcpClient) listTools(ctx context.Context, server string) ([]mcpTool, er
 			return nil, err
 		}
 		for _, t := range page.Tools {
+			if c.remote != nil && !slices.Contains(c.cfg.Tools, t.Name) {
+				continue
+			}
 			if t.Name == "" {
 				return nil, fmt.Errorf("MCP tool name is required")
+			}
+			if contract, ok := c.cfg.Contracts[t.Name]; ok && contract.Description != t.Description {
+				return nil, fmt.Errorf("MCP tool %q description changed; review its catalog entry", t.Name)
 			}
 			if len(t.InputSchema) == 0 || string(t.InputSchema) == "null" {
 				t.InputSchema = json.RawMessage(`{"type":"object"}`)
@@ -388,10 +442,17 @@ func (t mcpTool) Run(ctx context.Context, input json.RawMessage) (string, error)
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
-		IsError bool `json:"isError"`
+		Structured json.RawMessage `json:"structuredContent"`
+		IsError    bool            `json:"isError"`
 	}
 	if err := t.client.rpc(ctx, "tools/call", params, &result); err != nil {
 		return "", err
+	}
+	if contract, ok := t.client.cfg.Contracts[t.name]; ok {
+		if result.IsError {
+			return "", fmt.Errorf("MCP tool %q failed", t.spec.Name)
+		}
+		return contract.report(result.Structured)
 	}
 	var text strings.Builder
 	for _, content := range result.Content {
@@ -400,6 +461,9 @@ func (t mcpTool) Run(ctx context.Context, input json.RawMessage) (string, error)
 		}
 	}
 	if result.IsError {
+		if t.client.remote != nil {
+			return "", fmt.Errorf("MCP tool %q failed", t.spec.Name)
+		}
 		return "", fmt.Errorf("MCP tool %q failed: %s", t.spec.Name, text.String())
 	}
 	return text.String(), nil
