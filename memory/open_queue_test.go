@@ -307,3 +307,18 @@ func TestSharedScanFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedOpensAfterWriterClose(t *testing.T) {
+	s, _ := testStore(t)
+	if _, err := s.NewSession("owner", "cli", "local", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range queuedOpens(t, s, "unlocked", "owner", "other", "job-a") {
+		if !reflect.DeepEqual(got, Session{}) {
+			t.Fatal("returned a session after close")
+		}
+	}
+}
