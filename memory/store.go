@@ -30,6 +30,8 @@ type Store struct {
 	mu          sync.Mutex
 	root        *os.Root
 	sessionLock *os.File
+	recent      recentSessions
+	opens       openQueue
 }
 
 type Origin struct {
@@ -90,6 +92,7 @@ func (s *Store) Close() error {
 	if s.sessionLock != nil {
 		releaseLock(s.sessionLock)
 		s.sessionLock = nil
+		s.recent = recentSessions{}
 	}
 	return s.root.Close()
 }
@@ -155,6 +158,7 @@ func (s *Store) LockSessions() (func(), error) {
 		if s.sessionLock == file {
 			releaseLock(file)
 			s.sessionLock = nil
+			s.recent = recentSessions{}
 		}
 	}, nil
 }
@@ -339,11 +343,15 @@ func ValidSessionID(id string) bool {
 func sessionPath(id, file string) string { return filepath.Join("sessions", id, file) }
 
 func (s *Store) get(id string) (Session, error) {
-	var session Session
 	if !ValidSessionID(id) {
-		return session, fmt.Errorf("invalid session id")
+		return Session{}, fmt.Errorf("invalid session id")
 	}
 	data, err := s.root.ReadFile(sessionPath(id, "meta.json"))
+	return decodeSession(id, data, err)
+}
+
+func decodeSession(id string, data []byte, err error) (Session, error) {
+	var session Session
 	if err == nil {
 		err = json.Unmarshal(data, &session)
 	}
@@ -401,30 +409,42 @@ func (s *Store) Get(id string) (Session, error) {
 	return s.get(id)
 }
 
-func (s *Store) list(user string, n int) ([]Session, error) {
+func (s *Store) scanSessions(load func(string) (Session, error), visit func(Session)) error {
 	dirs, err := fs.ReadDir(s.root.FS(), "sessions")
 	if err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
+		return fmt.Errorf("list sessions: %w", err)
 	}
-	var list []Session
 	for _, d := range dirs {
 		if !d.IsDir() || !sessionID.MatchString(d.Name()) {
 			continue
 		}
-		item, err := s.get(d.Name())
+		item, err := load(d.Name())
 		if err != nil {
-			return nil, err
+			return err
 		}
+		visit(item)
+	}
+	return nil
+}
+
+func newestFirst(a, b Session) int {
+	if cmp := b.Updated.Compare(a.Updated); cmp != 0 {
+		return cmp
+	}
+	return strings.Compare(b.ID, a.ID)
+}
+
+func (s *Store) list(user string, n int) ([]Session, error) {
+	var list []Session
+	err := s.scanSessions(s.get, func(item Session) {
 		if user == "" || item.User == user {
 			list = append(list, item)
 		}
-	}
-	slices.SortFunc(list, func(a, b Session) int {
-		if cmp := b.Updated.Compare(a.Updated); cmp != 0 {
-			return cmp
-		}
-		return strings.Compare(b.ID, a.ID)
 	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(list, newestFirst)
 	if n > 0 && len(list) > n {
 		list = list[:n]
 	}
@@ -461,29 +481,32 @@ func (s *Store) open(user string, origin Origin, idle time.Duration, job string)
 	if !ValidIdentity(user) || !validOrigin(origin.Channel, origin.Chat, origin.Sender) {
 		return Session{}, fmt.Errorf("invalid session user or origin")
 	}
-	s.mu.Lock()
+	r := openRequest{user: user, job: job, origin: origin, idle: idle}
+	if !s.mu.TryLock() {
+		return s.waitOpen(r)
+	}
 	defer s.mu.Unlock()
-	if s.sessionLock == nil {
-		return Session{}, errWriterRequired
-	}
-	list, err := s.list(user, 0)
-	if err != nil {
-		return Session{}, err
-	}
+	s.openMany([]*openRequest{&r}, s.openMetadata)
+	return r.result, r.err
+}
+
+func (s *Store) finishOpen(user string, origin Origin, idle time.Duration, job string, session Session, changed *bool) (Session, error) {
 	if idle <= 0 {
 		idle = DefaultIdle
 	}
 	now := time.Now().UTC()
 	origin.FirstSeen = now
-	list = slices.DeleteFunc(list, func(item Session) bool { return item.ScheduledJob != job })
-	if len(list) == 0 {
+	if session.ID == "" {
+		*changed = true
 		return s.createSession(user, origin, InboundRef{}, job)
 	}
-	session := list[0]
+	// recordOrigin and the caller may both mutate the slice.
+	session.Origins = slices.Clone(session.Origins)
 	if err := s.recoverAppend(session); err != nil {
 		return Session{}, err
 	}
 	if job == "" && now.Sub(session.Updated) > idle {
+		*changed = true
 		return s.create(user, origin, InboundRef{})
 	}
 	if !session.recordOrigin(origin) {
@@ -492,6 +515,7 @@ func (s *Store) open(user string, origin Origin, idle time.Duration, job string)
 	if now.After(session.Updated) {
 		session.Updated = now
 	}
+	*changed = true
 	return session, s.writeJSON(sessionPath(session.ID, "meta.json"), session)
 }
 
@@ -721,13 +745,24 @@ func (s *Store) AnswerForInbound(user string, ref InboundRef) (string, bool, err
 
 // visit reads one JSON line at a time, including messages larger than a scanner buffer.
 func (s *Store) visit(session Session, fn func(int, record) bool) error {
+	return s.visitFrom(session, nil, fn)
+}
+
+func (s *Store) visitFrom(session Session, scan *historyScan, fn func(int, record) bool) error {
 	f, err := s.root.Open(sessionPath(session.ID, "messages.jsonl"))
 	if err != nil {
 		return fmt.Errorf("open message log: %w", err)
 	}
 	defer f.Close()
+	first := 0
+	if scan != nil {
+		if err := scan.begin(f, session.Updated); err != nil {
+			return fmt.Errorf("read message log: %w", err)
+		}
+		first = scan.first
+	}
 	reader := bufio.NewReader(f)
-	for i := 0; ; i++ {
+	for i := first; ; i++ {
 		line, err := reader.ReadBytes('\n')
 		// A committed record always ends with a newline.
 		if err == io.EOF {
@@ -742,6 +777,9 @@ func (s *Store) visit(session Session, fn func(int, record) bool) error {
 		}
 		if r.Time.After(session.Updated) || !fn(i, r) {
 			return nil
+		}
+		if scan != nil {
+			scan.add(i, line, r.Message)
 		}
 	}
 }
@@ -808,9 +846,28 @@ func (s *Store) History(id string, maxMessages int) ([]provider.Message, error) 
 	if err != nil {
 		return nil, err
 	}
+	if s.sessionLock == nil || maxMessages > DefaultHistory {
+		return s.history(session, maxMessages, nil)
+	}
+	scan := historyScan{prefix: s.recent.history[id]}
+	window, err := s.history(session, maxMessages, &scan)
+	if err != nil {
+		return nil, err
+	}
+	// A replacement or truncation can leave the prefix intact but remove
+	// part of our window, including the last turn's user message.
+	if scan.first > 0 && (scan.lines-scan.first < DefaultHistory || len(window) == 0) {
+		delete(s.recent.history, id)
+		return s.history(session, maxMessages, nil)
+	}
+	s.recent.remember(session, &scan)
+	return window, nil
+}
+
+func (s *Store) history(session Session, maxMessages int, scan *historyScan) ([]provider.Message, error) {
 	var window []provider.Message
 	lastUser := 0
-	err = s.visit(session, func(_ int, r record) bool {
+	err := s.visitFrom(session, scan, func(_ int, r record) bool {
 		if startsTurn(r.Message) {
 			lastUser = len(window)
 		} else if len(window) == 0 {
