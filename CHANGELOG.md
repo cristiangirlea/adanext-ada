@@ -28,6 +28,7 @@ All notable changes to this project are documented in this file. The format foll
 - cli: `-h` after an `ada learn` proposal ID, as in `ada learn reject ID -h`, prints the flags and exits 0 like `-h` anywhere else, instead of ending with an error (#75)
 - learn: a skill measurement that finishes after the system clock was set back, as an NTP correction or a resumed VM can do, is saved instead of being dropped as unsafe, and its worktree and candidate branch are cleaned up as usual (#41)
 - learn: repeating `ada learn measure` on a skill that already measured `better` keeps the earlier candidate branch until the new result is saved; a repeat that fails, is canceled or stops without a result leaves the earlier result and its branch, so `ada learn keep` still accepts it (#78)
+- learn: canceling `ada learn measure` while it waits for another command to release the learning data no longer lets the next command save the canceled result; if Ada cannot clear that result, it reports the error (#81)
 
 ### Security
 
