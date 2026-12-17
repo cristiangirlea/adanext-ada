@@ -236,6 +236,38 @@ and the final component cannot be a symbolic link. A quote preserves
 internal LF or CRLF endings and excludes the final line ending. The usual
 4096-byte quote and 256-record limits apply.
 
+### Select checks from multiple runs
+
+When the host has a history of checks, call
+[`memory.SelectBriefChecks`](../memory/brief_checks.go) **inside** the
+`BriefReader` or `ProjectBriefReader` callback. Resolve the current scope and
+permissions on every call, including reopening a saved citation. Return
+`false` on denial, errors or incomplete history. Never cache the selection
+as proof of access. The helper has no access to the project or session store.
+
+- Pass the full set of approved changes and excerpts in `records`. Put every
+  check in `checks` as an `OrderedCheck` with its approved `CheckOutcome`
+  evidence. Include even superseded failures. A failed or missing result
+  disqualifies a change for that exact run and topic even after a later pass.
+  The host must verify changes independently. The helper never verifies text.
+- Give every check from one run the same positive `Order` from trusted host
+  state. Larger means newer. File order and run names cannot establish time.
+  The 256-record limit covers both slices together before filtering. The
+  helper ignores unapproved and foreign records. If access loss would hide
+  newer work, withhold the brief instead of supplying an older subset.
+- For a known check with no result, pass an empty `Value` and no suggestion.
+  Each topic uses only its highest order. If results or suggestions at that
+  order disagree, the topic appears in `Conflicting`. Otherwise a missing
+  result appears in `Unresolved`. Equivalent tied checks use the smallest
+  run ID for a stable citation.
+- Supply only the returned `Records` to the reader. The two sorted topic
+  lists are separate status information without verified claims. Display
+  them only while their snapshot and permissions remain current. The
+  reader's two reads compare claims and do not validate these lists.
+
+Run the [example](../memory/brief_checks_test.go) with
+`go test -count=1 -v -run ExampleSelectBriefChecks ./memory`.
+
 ## Project knowledge
 
 To enable the read-only `search_knowledge` tool, configure all five fields:

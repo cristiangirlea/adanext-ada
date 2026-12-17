@@ -37,8 +37,7 @@ func ProjectBriefReader(resolve func() (BriefSelection, bool)) BriefReader {
 			switch s.Kind {
 			case VerifiedChange, CheckOutcome:
 			case MarkdownExcerpt:
-				if sel.Root == nil || e.Value != "" || e.Sequence != 0 || e.NextStep != "" ||
-					!validBriefID(s.Topic) || !s.validExcerpt() || s.FileDigest == ([sha256.Size]byte{}) {
+				if sel.Root == nil || !e.validMarkdownSelection() {
 					return BriefScope{}, nil, false
 				}
 				e.Value = briefExcerpt(sel.Root, s)
@@ -52,6 +51,12 @@ func ProjectBriefReader(resolve func() (BriefSelection, bool)) BriefReader {
 		}
 		return sel.Scope, rows, true
 	}
+}
+
+func (e BriefEvidence) validMarkdownSelection() bool {
+	s := e.Source
+	return s.Kind == MarkdownExcerpt && e.Value == "" && e.Sequence == 0 && e.NextStep == "" &&
+		validBriefID(s.Topic) && s.validExcerpt() && s.FileDigest != ([sha256.Size]byte{})
 }
 
 const maxBriefFile = 256 << 10

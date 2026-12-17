@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- tool: `ada chat` can call selected HTTP MCP tools after browser sign-in, which currently requires Windows. Reviewed contracts limit which result fields reach the model. `ada serve` reports and omits optional read-only HTTP servers (#89).
+- memory: Go callers can select the newest approved checks for a project brief by run order and show missing or conflicting outcomes separately (#104).
 - memory: Go callers can select approved Markdown lines alongside run summaries in a project brief. Reopening a citation rechecks access. Markdown selections also require the approved whole-file digest (#94).
 - memory: Go callers can supply approved excerpts and run or check summaries to build an offline project brief, then reopen its citations after a fresh access and revision check (#90)
 - hrn: a delegated run shows its run ID and progress while it runs, on stderr in `ada chat` and as at most four replies per run in a channel; each line is one tool call or command, with likely credentials replaced by `[redacted]` (#36)

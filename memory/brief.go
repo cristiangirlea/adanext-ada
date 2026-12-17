@@ -100,11 +100,16 @@ func (s BriefSource) validExcerpt() bool {
 }
 
 func (e BriefEvidence) valid() bool {
+	return e.validRecord(false)
+}
+
+func (e BriefEvidence) validRecord(allowMissingCheck bool) bool {
 	s := e.Source
 	if s.Kind != MarkdownExcerpt && s.FileDigest != ([sha256.Size]byte{}) {
 		return false
 	}
-	if !validBriefText(e.Value) || !validBriefID(s.Topic) {
+	missing := allowMissingCheck && s.Kind == CheckOutcome && e.Value == ""
+	if (!missing && !validBriefText(e.Value)) || !validBriefID(s.Topic) {
 		return false
 	}
 	if (e.Sequence != 0) != (s.Kind == VerifiedChange) {
@@ -118,7 +123,7 @@ func (e BriefEvidence) valid() bool {
 		if !validBriefID(s.RunID) || s.Path != "" || s.FirstLine != 0 || s.LastLine != 0 {
 			return false
 		}
-		return s.Kind == VerifiedChange || e.Value == "failed" || e.Value == "passed"
+		return s.Kind == VerifiedChange || missing || e.Value == "failed" || e.Value == "passed"
 	case MarkdownExcerpt, CodeExcerpt:
 		if !s.validExcerpt() {
 			return false
