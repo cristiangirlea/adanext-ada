@@ -11,7 +11,7 @@ import (
 
 // Hold the writer until every open is waiting. The calls then share a
 // single snapshot without relying on filesystem timing or a sleep.
-func queuedOpens(t *testing.T, s *Store, wantFailure bool, users ...string) []Session {
+func queuedOpens(t *testing.T, s *Store, wantFailure string, users ...string) []Session {
 	t.Helper()
 	got := make([]Session, len(users))
 	done := make(chan error, len(users))
@@ -57,7 +57,11 @@ func queuedOpens(t *testing.T, s *Store, wantFailure bool, users ...string) []Se
 	for range users {
 		select {
 		case err := <-done:
-			if wantFailure {
+			if wantFailure == "unlocked" {
+				if err != errWriterRequired {
+					t.Fatal("expected writer lock error", err)
+				}
+			} else if wantFailure == "corrupt" {
 				if err == nil || !strings.Contains(err.Error(), "zzzz-invalid") {
 					t.Fatal("missing late error", err)
 				}
@@ -78,7 +82,7 @@ func TestQueuedOpens(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := queuedOpens(t, s, false, "owner", "other", "owner", "job-a", "job-a", "job-b", "owner", "new", "new")
+	got := queuedOpens(t, s, "", "owner", "other", "owner", "job-a", "job-a", "job-b", "owner", "new", "new")
 	if got[0].User != "owner" || got[1].User != "other" || got[0].ID != got[2].ID || got[6].ID != got[0].ID ||
 		got[3].ScheduledJob != "job-a" || got[3].ID != got[4].ID || got[5].ScheduledJob != "job-b" || got[3].ID == got[5].ID ||
 		got[7].User != "new" || got[7].ID != got[8].ID {
@@ -112,7 +116,7 @@ func TestPublicOpensBeyondQueueLimit(t *testing.T) {
 			ids[name] = r.ID
 		}
 	}
-	for i, r := range queuedOpens(t, s, false, users...) {
+	for i, r := range queuedOpens(t, s, "", users...) {
 		if r.ID != ids[users[i]] || r.User != users[i] {
 			t.Fatal("wrong owner at queue capacity", i)
 		}
@@ -136,7 +140,7 @@ func TestQueuedOpensDiscardSelectedSessionsOnLaterReadError(t *testing.T) {
 	if err := s.root.WriteFile(sessionPath("zzzz-invalid", "meta.json"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range queuedOpens(t, s, true, "owner", "other", "owner") {
+	for _, item := range queuedOpens(t, s, "corrupt", "owner", "other", "owner") {
 		if !reflect.DeepEqual(item, Session{}) {
 			t.Fatal("partial result after metadata error")
 		}
@@ -266,33 +270,40 @@ func TestFullOpenQueueUsesIndependentScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.opens.waiting = make([]*openRequest, recentSessionLimit)
-	got, err := s.waitOpen(openRequest{user: "owner", origin: Origin{Channel: "cli", Chat: "local", Sender: "owner"}})
-	if err != nil || got.ID != item.ID || len(s.opens.waiting) != recentSessionLimit {
-		t.Fatal("failed to fall back at queue limit", err)
+	users := make([]string, recentSessionLimit+1)
+	for i := range users {
+		users[i] = "owner"
+	}
+	scans := 0
+	s.opens.testAfterScan = func() { scans++ }
+	for _, got := range queuedOpens(t, s, "", users...) {
+		if got.ID != item.ID {
+			t.Fatal("wrong session after overflow")
+		}
+	}
+	if scans != 2 {
+		t.Fatalf("got %d scans, want one group and one overflow", scans)
 	}
 }
 
 func TestSharedScanFailsClosed(t *testing.T) {
-	s, _ := testStore(t)
-	if _, err := s.NewSession("owner", "cli", "local", "owner"); err != nil {
+	s, err := NewStore(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, locked := range []bool{true, false} {
-		if !locked {
-			if err := s.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		a, b := &openRequest{}, &openRequest{}
-		s.mu.Lock()
-		s.openMany([]*openRequest{a, b}, func(string) (Session, error) { return Session{}, fmt.Errorf("read failed") })
-		s.mu.Unlock()
-		if a.err == nil || b.err == nil || a.result.ID != "" || b.result.ID != "" {
-			t.Fatal("unverified result")
-		}
-		if !locked && (a.err != errWriterRequired || b.err != errWriterRequired) {
-			t.Fatal("writer required")
+	defer s.Close()
+	unlock, err := s.LockSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NewSession("owner", "cli", "local", "owner"); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	unlock()
+	for _, got := range queuedOpens(t, s, "unlocked", "owner", "other", "job-a") {
+		if !reflect.DeepEqual(got, Session{}) {
+			t.Fatal("returned a session without the writer lock")
 		}
 	}
 }

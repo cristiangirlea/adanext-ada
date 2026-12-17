@@ -161,10 +161,10 @@ func TestRecentHistoryFollowsLog(t *testing.T) {
 		}
 		msgs = append(msgs, turn...)
 	}
-	check := func(n int) {
+	check := func(n, start int) {
 		t.Helper()
 		got, err := s.History(item.ID, n)
-		want := HistoryWindow(msgs, n)
+		want := msgs[start:]
 		// A nil tool input round-trips as the literal JSON null.
 		actual, gotErr := json.Marshal(got)
 		expected, wantErr := json.Marshal(want)
@@ -175,15 +175,15 @@ func TestRecentHistoryFollowsLog(t *testing.T) {
 			got[0].Content[0].Text = "caller mutation"
 		}
 	}
-	check(0)
+	check(0, 0)
 	appendTurn(toolTurns(200)...)
-	check(40)
-	check(0)
+	check(40, 160)
+	check(0, 160)
 	bad := provider.Message{Role: "assistant", Content: []provider.Block{{Input: json.RawMessage("{")}}}
 	if err := s.Append(item.ID, "cli", "local", "sender", message("user", "text", "rollback"), bad); err == nil {
 		t.Fatal("bad append succeeded")
 	}
-	check(40)
+	check(40, 160)
 	long := []provider.Message{message("user", "text", strings.Repeat("x", 70000))}
 	mixed := message("user", "tool_result", "result")
 	mixed.Content = append(mixed.Content, provider.Block{Type: "text", Text: "continuation"})
@@ -194,22 +194,26 @@ func TestRecentHistoryFollowsLog(t *testing.T) {
 	if got, err := s.History(item.ID, 40); err != nil || len(got) != 101 || got[0].Text() != strings.Repeat("x", 70000) {
 		t.Fatal("incomplete long turn", len(got), err)
 	}
-	for _, n := range []int{40, 1, 0, 400, 40} {
-		check(n)
+	// One complete 101-message turn starts at index 200.
+	for _, n := range []int{40, 1, 3, 0} {
+		check(n, 200)
 	}
+	check(400, 0)
 	appendTurn(toolTurns(4)...)
 	if got, err := s.History(item.ID, 40); err != nil || len(got) != 4 || got[0].Text() != "question 0" || got[3].Text() != "answer" {
 		t.Fatal("incomplete following turn", len(got), err)
 	}
-	check(40)
-	check(3)
+	for _, n := range []int{40, 1, 3, 0} {
+		check(n, 301)
+	}
+	check(400, 0)
 	log := filepath.Join(dir, sessionPath(item.ID, "messages.jsonl"))
 	rewriteSameSize(t, log, func(data []byte) {
 		i := bytes.LastIndex(data, []byte("question 0"))
 		copy(data[i:], "modified 0")
 	})
 	msgs[len(msgs)-4].Content[0].Text = "modified 0"
-	check(40)
+	check(40, 301)
 	rewriteSameSize(t, log, func(data []byte) { data[0] = '!' })
 	if got, err := s.History(item.ID, 40); err == nil || !strings.Contains(err.Error(), "line 0:") || got != nil {
 		t.Fatal("missed earlier corruption", err)
@@ -493,5 +497,26 @@ func TestRecentSessionLimitsAndUnlock(t *testing.T) {
 	}
 	if s.recent.metadata != nil || s.recent.history != nil || s.recent.buf.Cap() != 0 {
 		t.Fatal("writer state after unlock")
+	}
+}
+
+func TestRecentHistoryCorruptRecordAfterCheckpoint(t *testing.T) {
+	s, dir := testStore(t)
+	item, err := s.NewSession("owner", "cli", "local", "sender")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(item.ID, "cli", "local", "sender", toolTurns(120)...); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.History(item.ID, 40); err != nil || len(got) != 40 || s.recent.history[item.ID].lines != 80 {
+		t.Fatal("expected checkpoint after 80 messages", err)
+	}
+	rewriteSameSize(t, filepath.Join(dir, sessionPath(item.ID, "messages.jsonl")), func(data []byte) {
+		lines := bytes.Split(data, []byte{'\n'})
+		lines[97][0] = '!'
+	})
+	if got, err := s.History(item.ID, 40); err == nil || !strings.Contains(err.Error(), "line 97:") || got != nil {
+		t.Fatal("expected absolute line number and no partial history", err)
 	}
 }
