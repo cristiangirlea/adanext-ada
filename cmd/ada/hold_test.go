@@ -74,6 +74,14 @@ func TestChatHoldKeepsDelegationBack(t *testing.T) {
 	if want := "I read the issue and will wait.\n\n" + loop.HeldNote + "\n" + channel.ReleaseReply + "\n" + channel.NotHeldReply + "\n"; out != want {
 		t.Fatalf("output = %q, want %q", out, want)
 	}
+	// A hold Ada cannot change is reported on stderr, and the chat goes on.
+	if err := os.WriteFile(filepath.Join(dir, "holds.json"), []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, diag = chat("/hold\n/release\n")
+	if out != "" || strings.Count(diag, "holds.json") != 2 {
+		t.Fatalf("broken hold file: output %q, stderr %q", out, diag)
+	}
 }
 
 // A hold sent during a turn is answered at once, and a channel turn reads it for its own chat.
@@ -108,18 +116,22 @@ func TestChannelHoldAnswersAtOnceAndHoldsDelegation(t *testing.T) {
 		f.delivered(d)
 		return d.Text
 	}
-	f.inbound("running", "alice", "block", false)
+	f.inbound("running", "alice", "wait, then delegate", false)
 	f.ack("running")
 	select {
 	case <-f.blocking:
 	case <-time.After(3 * time.Second):
 		t.Fatal("turn did not start")
 	}
+	// Answered at once, and read by the running turn's delegation that follows.
 	if got := reply("hold", "/hold"); got != channel.HoldReply {
 		t.Fatalf("hold during a turn = %q", got)
 	}
-	if got := reply("stop", "/stop"); got != "Stopped." {
-		t.Fatalf("stop = %q", got)
+	f.release <- struct{}{}
+	if d := f.delivery(); d.Text != "model answer\n\n"+loop.HeldNote {
+		t.Fatalf("running turn = %q", d.Text)
+	} else {
+		f.delivered(d)
 	}
 	if got, want := reply("ask", "delegate now"), "model answer\n\n"+loop.HeldNote; got != want {
 		t.Fatalf("held turn = %q, want %q", got, want)
@@ -130,8 +142,18 @@ func TestChannelHoldAnswersAtOnceAndHoldsDelegation(t *testing.T) {
 	if got := reply("again", "/release"); got != channel.NotHeldReply {
 		t.Fatalf("second release = %q", got)
 	}
+	// A hold file Ada cannot read holds every delegation and answers commands without stopping the channel.
+	if err := os.WriteFile(filepath.Join(f.dir, "holds.json"), []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := reply("broken", "/release"); got != channel.HoldFailedReply {
+		t.Fatalf("release with a broken hold file = %q", got)
+	}
+	if got, want := reply("still", "delegate now"), "model answer\n\n"+loop.UnreadableHoldNote; got != want {
+		t.Fatalf("turn with a broken hold file = %q, want %q", got, want)
+	}
 	f.shutdown()
-	if f.calls.Load() != 3 {
-		t.Fatalf("model calls = %d, want the stopped turn and two for the held one", f.calls.Load())
+	if f.calls.Load() != 6 {
+		t.Fatalf("model calls = %d, want two for each of three held turns", f.calls.Load())
 	}
 }

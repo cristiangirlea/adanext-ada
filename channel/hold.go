@@ -7,10 +7,12 @@ const (
 	AlreadyHeldReply = "Delegation is already on hold in this chat. Send /release to allow it."
 	ReleaseReply     = "Delegation is released: Ada may start hrn runs again, as your settings allow."
 	NotHeldReply     = "Delegation was not on hold."
+	HoldFailedReply  = "Ada could not change the delegation hold for this chat. The error is in Ada's log."
 )
 
 // HoldCommand answers /hold and /release for one user's chat; ok is false for any other text.
-func HoldCommand(store *memory.Store, user, channel, chat, text string) (reply string, ok bool, err error) {
+// A replayed command was already applied before a restart, so it answers from the state it left.
+func HoldCommand(store *memory.Store, user, channel, chat, text string, replay bool) (reply string, ok bool, err error) {
 	if text != "/hold" && text != "/release" {
 		return "", false, nil
 	}
@@ -19,11 +21,11 @@ func HoldCommand(store *memory.Store, user, channel, chat, text string) (reply s
 	switch {
 	case err != nil:
 		return "", true, err
-	case hold && changed:
+	case hold && (changed || replay):
 		return HoldReply, true, nil
 	case hold:
 		return AlreadyHeldReply, true, nil
-	case changed:
+	case changed || replay:
 		return ReleaseReply, true, nil
 	}
 	return NotHeldReply, true, nil

@@ -61,11 +61,12 @@ channel to cancel the current turn. `/stop` also drops the user's messages that
 were waiting behind that turn, `/new` included, from every channel linked to
 that user, so they never come back as new requests, now or after a restart;
 the reply says how many were dropped.
-Send `/hold` to keep Ada from delegating in that chat until you send
+Send `/hold` to keep Ada from delegating for you in that chat until you send
 `/release` (see [delegation](design.md#tools-and-delegation)). Both are
 answered at once, even during a turn, and a hold applies to the running turn's
-next delegation. The hold belongs to the chat: it outlasts `/new`, idle
-sessions and restarts, and a hold in one chat does not hold another. `ada
+next delegation. The hold belongs to you in that chat: it outlasts `/new`, idle
+sessions and restarts, and a hold in one chat does not hold another. If Ada
+cannot change the hold, the reply says so and the channel keeps serving. `ada
 chat` takes the same two commands.
 
 When a tool needs approval, Ada sends its summary with **Approve** and **Deny**

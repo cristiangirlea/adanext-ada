@@ -79,10 +79,17 @@ Provider redirects are refused so the request stays on the configured endpoint.
   holds it for that chat until `/release`, across new sessions and restarts.
   While it is held, a `delegate_to_hrn` call neither runs nor asks for
   approval, in readonly and auto mode alike; the model gets an error result
-  saying delegation is on hold, and the turn goes on with its other tools.
-  Ada ends that turn's answer with `Not delegated: delegation is on hold in
-  this chat. Send /release to allow it.` A hold that cannot be read counts as
-  held.
+  saying delegation is on hold, and the turn goes on with its other tools. A
+  second held call in the same turn ends the turn, as a refusal does. The hold
+  is read again before every attempt, so a hold sent while a call waits for
+  approval, or between the attempts of an approved retry, starts nothing more;
+  a retry held that way ends the turn with the earlier attempts' report. Ada
+  ends the answer of a turn that was held with `Not delegated: delegation is
+  on hold in this chat. Send /release to allow it.` A hold that cannot be read
+  counts as held: the answer says so instead, and the error goes to Ada's log
+  (stderr in `ada chat`, the status line in `ada serve`). A scheduled prompt
+  job that answers into a chat honours that chat's hold; a job without a chat
+  has none.
   The optional `retries` (0 to 2) starts the same task again after a failed
   run, for when the user asked for retries. A delegation with retries asks
   for [approval](approvals.md) even in readonly mode, and the count is part of

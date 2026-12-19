@@ -150,6 +150,15 @@ func newFixture(t *testing.T) *fixture {
 			<-r.Context().Done()
 			return
 		}
+		if last == "wait, then delegate" {
+			f.blocking <- struct{}{}
+			select {
+			case <-f.release:
+			case <-r.Context().Done():
+				return
+			}
+			last = "delegate now"
+		}
 		if last == "delegate now" {
 			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"delegate_to_hrn","arguments":"{\"prompt\":\"plan\",\"dir\":\".\"}"}}]}}]}`)
 			return

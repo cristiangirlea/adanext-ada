@@ -190,6 +190,17 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 	}
 	var details, reports []string
 	for range d.retries + 1 {
+		// A hold set while this call waited for approval, or between attempts, keeps hrn from starting.
+		if held := heldError(ctx, "delegate_to_hrn"); held != nil {
+			if len(details) == 0 {
+				return "", held
+			}
+			return "", &RunFailed{
+				Detail: strings.Join(details, "\n\n") + "\n\nNot started again: " + held.Error(),
+				Report: "Stopped: the delegated run did not succeed, and I did not start it again because delegation is on hold.\n- " +
+					strings.Join(reports, "\n- ") + "\nSend /release, then tell me if you want me to try again.",
+			}
+		}
 		text, failed, err := t.attempt(ctx, d.task)
 		if err != nil {
 			if len(details) > 0 {

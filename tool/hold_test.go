@@ -70,6 +70,16 @@ func TestHeldDelegationNeitherRunsNorAsks(t *testing.T) {
 	if ran != 2 || asks != 2 {
 		t.Fatalf("ran = %d, asks = %d; want only the two other writes", ran, asks)
 	}
+	// The hold is read at each call: one context sees a hold set and lifted during its turn.
+	on := false
+	live := WithDelegationHold(ctx, func() (bool, error) { return on, nil })
+	for _, step := range []bool{true, false} {
+		on = step
+		_, err := registry.Run(live, "readonly_delegate", json.RawMessage(`{}`))
+		if errors.Is(err, ErrHeld) != step {
+			t.Fatalf("hold %t: %v", step, err)
+		}
+	}
 	lifted := WithDelegationHold(ctx, func() (bool, error) { return false, nil })
 	for _, c := range []context.Context{ctx, lifted} {
 		if out, err := registry.Run(c, "readonly_delegate", json.RawMessage(`{}`)); err != nil || out != "ran" {

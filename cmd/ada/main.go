@@ -352,7 +352,13 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	surface := newCLISurface(in, diagnostics)
 	ctx = approval.WithApprover(approval.WithSession(ctx, session.ID), surface)
 	ctx = tool.WithProgress(ctx, func(line tool.Progress) { _ = surface.printDiagnostic(line.Text) })
-	ctx = tool.WithDelegationHold(ctx, func() (bool, error) { return store.DelegationHeld(user, "cli", "local") })
+	ctx = tool.WithDelegationHold(ctx, func() (bool, error) {
+		held, err := store.DelegationHeld(user, "cli", "local")
+		if err != nil {
+			surface.printDiagnostic(terminalField("read delegation hold: " + err.Error()))
+		}
+		return held, err
+	})
 	for {
 		line, err := surface.read(ctx, nil)
 		if errors.Is(err, io.EOF) {
@@ -361,7 +367,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		if err != nil {
 			return fmt.Errorf("read chat input: %w", err)
 		}
-		if reply, ok, err := channel.HoldCommand(store, user, "cli", "local", line.text); ok {
+		if reply, ok, err := channel.HoldCommand(store, user, "cli", "local", line.text, false); ok {
 			if err != nil {
 				surface.printDiagnostic(terminalField(err.Error()))
 				continue
