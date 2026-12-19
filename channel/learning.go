@@ -26,8 +26,11 @@ func (s *Service) LearningStore() learn.Store {
 
 func (s *Service) runLearning(ctx context.Context) {
 	review := s.Knowledge.WithDiagnostics(func(message string) { s.status("learning", message) })
-	if !review.Enabled() {
+	switch {
+	case !review.Enabled():
 		s.status("learning", learn.ErrKnowledgeDisabled.Error())
+	case s.Isolation.Isolated(ctx):
+		s.status("learning", fmt.Sprintf("the knowledge review is skipped while isolation.mode is %s; ada learn propose runs it at this computer", s.Isolation.Mode))
 	}
 	timer := time.NewTimer(s.ProposeEvery)
 	defer timer.Stop()
@@ -70,7 +73,8 @@ func (s *Service) proposeRecent(ctx context.Context, review learn.KnowledgeRevie
 			}
 		}
 	}
-	if review.Enabled() {
+	// hrn needs a model's network and its own agent programs, which an isolated run cannot have yet.
+	if review.Enabled() && !s.Isolation.Isolated(ctx) {
 		_, err := learn.ProposeKnowledge(ctx, store, s.Owner, review)
 		if err != nil {
 			failures = append(failures, err)

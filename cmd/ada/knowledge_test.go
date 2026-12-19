@@ -18,6 +18,7 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/config"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/learn"
 	"github.com/cristiangirlea/adanext-ada/memory"
 )
@@ -529,6 +530,124 @@ func TestServeReviewsKnowledgeOnceForProject(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("serve did not propose knowledge")
+}
+
+// rest returns the lines written and not yet read.
+func (lines logLines) rest() string {
+	var all strings.Builder
+	for {
+		select {
+		case line := <-lines:
+			all.WriteString(line)
+		default:
+			return all.String()
+		}
+	}
+}
+
+// A sweep with a fact, a knowledge and a skill review due: only the knowledge review starts hrn's
+// own run, so only that one is skipped while isolation is on.
+func TestServeSkipsKnowledgeReviewWhileIsolated(t *testing.T) {
+	for _, mode := range []string{isolation.None, isolation.Container, isolation.User} {
+		t.Run(mode, func(t *testing.T) {
+			k, c := newKnowledgeServe(t)
+			repo := cliSkillRepo(t)
+			c.settings.WorkspaceRoots = []string{repo}
+			c.settings.Learning.Skills = true
+			c.settings.Isolation = isolation.Settings{Mode: mode, Image: "ada-test-image", Gate: filepath.Join(k.dir, "gate"), Account: "ada-work", Work: k.dir}
+			k.journal(t, firstRun)
+			t.Setenv("HRN_TEST_EXPECT_RUNS", firstRun)
+			// No channel is named cli, so the facts are proposed without an offer to answer.
+			c.session(c.settings.Owner, "cli", "desk", c.settings.Owner)
+			lines := make(logLines, 256)
+			c.startLearning(lines)
+			skipped := "knowledge review is skipped while isolation.mode is " + mode
+			if mode != isolation.None {
+				lines.wait(t, skipped)
+			}
+			store := learn.Store{Memory: c.app.Store}
+			kinds := map[string]int{}
+			// The skill review is the last step of a sweep, so its proposal ends the first one.
+			for until := time.Now().Add(startWait); kinds["skill"] == 0; time.Sleep(20 * time.Millisecond) {
+				// A review that holds the learning files for long makes a read give up; read again.
+				items, err := store.List(c.settings.Owner, false)
+				if time.Now().After(until) {
+					t.Fatalf("the sweep did not finish: %v, %v", kinds, err)
+				}
+				clear(kinds)
+				for _, item := range items {
+					kinds[item.Kind]++
+				}
+			}
+			if mode == isolation.None {
+				c.shutdown()
+				_, err := os.Stat(k.stamp)
+				if kinds["fact"] != 2 || kinds["knowledge"] != 1 || err != nil {
+					t.Fatalf("proposals %v, hrn request: %v", kinds, err)
+				}
+				if status := lines.rest(); strings.Contains(status, "isolation.mode") {
+					t.Errorf("status without isolation: %s", status)
+				}
+				return
+			}
+			// Each new session is one more fact review in the next sweep, so the second of them
+			// starts only after a whole further sweep has ended.
+			for reviews := c.model.reviews.Load(); reviews < 4; reviews++ {
+				c.session(c.settings.Owner, "cli", "desk", c.settings.Owner)
+				for until := time.Now().Add(eventWait); c.model.reviews.Load() == reviews; time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(until) {
+						t.Fatalf("no further sweep after %d reviews", reviews)
+					}
+				}
+			}
+			c.shutdown()
+			if status := lines.rest(); strings.Contains(status, skipped) {
+				t.Errorf("repeated diagnostic: %s", status)
+			}
+			_, err := os.Stat(k.stamp)
+			if kinds["fact"] != 2 || kinds["knowledge"] != 0 || !os.IsNotExist(err) {
+				t.Fatalf("proposals %v, hrn request: %v", kinds, err)
+			}
+			if state := k.ownerState(t); state["knowledge_backoff"] != nil || state["review_failures"] != nil || state["reviewed_runs"] != nil {
+				t.Fatalf("skipped review left state: %s", state)
+			}
+			// The run is still pending, so a review at the computer picks it up.
+			k.settings["isolation"] = map[string]string{"mode": isolation.Container, "image": "ada-test-image", "gate": filepath.Join(k.dir, "gate")}
+			out, diag, err := k.invoke(t, "propose")
+			if err != nil || !strings.Contains(out, "2 knowledge entries from runs "+firstRun) {
+				t.Fatalf("output %q, diagnostics %q, error %v", out, diag, err)
+			}
+			if _, err := os.Stat(k.stamp); err != nil {
+				t.Fatal("expected hrn to start", err)
+			}
+		})
+	}
+}
+
+func TestServeNamesOnlyTheMissingKnowledgeSettingsWhileIsolated(t *testing.T) {
+	k, c := newKnowledgeServe(t)
+	c.settings.Knowledge = nil
+	c.settings.Isolation = isolation.Settings{Mode: isolation.Container, Image: "ada-test-image", Gate: filepath.Join(k.dir, "gate")}
+	lines := make(logLines, 256)
+	c.startLearning(lines)
+	// The sweep says which of the two it is before it first waits, so a stopped serve has said it.
+	c.shutdown()
+	if status := lines.rest(); !strings.Contains(status, "knowledge review disabled") || strings.Contains(status, "isolation.mode") {
+		t.Errorf("status = %q", status)
+	}
+}
+
+func TestLearnProposeReviewsKnowledgeWhileIsolated(t *testing.T) {
+	k := newKnowledgeCLI(t)
+	k.journal(t, firstRun, secondRun)
+	k.settings["isolation"] = map[string]string{"mode": isolation.Container, "image": "ada-test-image", "gate": filepath.Join(k.dir, "gate")}
+	out, diag, err := k.invoke(t, "propose")
+	if err != nil || !strings.Contains(out, "2 knowledge entries from runs "+firstRun) {
+		t.Fatalf("output %q, diagnostics %q, error %v", out, diag, err)
+	}
+	if _, err := os.Stat(k.stamp); err != nil {
+		t.Fatal("expected hrn to start", err)
+	}
 }
 
 func TestKnowledgeBackoffBeyondCapIsDue(t *testing.T) {
