@@ -426,3 +426,50 @@ func TestTurnEndsWhenARunFails(t *testing.T) {
 		}
 	}
 }
+
+type delegateTool func()
+
+func (delegateTool) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "delegate_to_hrn"} }
+func (delegateTool) Effect() tool.Effect     { return tool.DelegateEffect }
+func (f delegateTool) Run(context.Context, json.RawMessage) (string, error) {
+	f()
+	return "", nil
+}
+
+func TestTurnGoesOnWhenDelegationIsHeld(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		budget Budget
+		answer string
+	}{
+		{"model answers", Budget{}, "I read the issue and will wait.\n\n" + HeldNote},
+		{"budget stops", Budget{MaxIterations: 1}, "Stopped: the iteration budget (1) was reached.\n\n" + HeldNote},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := &tool.Registry{}
+			if err := registry.Add(delegateTool(func() { t.Error("a held delegation ran") })); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			p := loopProvider(func(_ context.Context, r provider.Request) (provider.Response, error) {
+				calls++
+				if calls == 1 {
+					return provider.Response{Content: []provider.Block{{Type: "tool_use", ID: "call", Name: "delegate_to_hrn", Input: json.RawMessage(`{}`)}}}, nil
+				}
+				return provider.Response{Content: []provider.Block{{Type: "text", Text: "I read the issue and will wait."}}}, nil
+			})
+			ctx := tool.WithDelegationHold(t.Context(), func() (bool, error) { return true, nil })
+			l := Loop{Provider: p, Tools: registry, Budget: tc.budget}
+			answer, history, err := l.Turn(ctx, nil, "start work, do not delegate yet")
+			if err != nil || answer != tc.answer {
+				t.Fatalf("Turn = %q, %v; want %q", answer, err, tc.answer)
+			}
+			if last := history[len(history)-1]; last.Role != "assistant" || last.Text() != answer {
+				t.Fatalf("saved answer = %+v", last)
+			}
+			if result := history[2].Content[0]; !result.IsError || !strings.Contains(result.Text, "/release") {
+				t.Fatalf("held result = %+v", result)
+			}
+		})
+	}
+}

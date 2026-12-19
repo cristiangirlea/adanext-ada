@@ -60,6 +60,8 @@ place of the `Not run` answer (see [delegation](design.md#tools-and-delegation))
 A delegation with a positive retry count requires approval even in `readonly`
 mode. The complete summary ends in ` retries=N` and approval covers exactly
 those restarts.
+While delegation is on hold in a chat (`/hold`), a delegation there is neither
+run nor asked about until `/release`.
 
 Only the surface asking the user supplies a decision. Chat history, model
 messages, pages, email and tool output cannot grant approval. [Channel plugins](channels.md) present buttons bound to the original sender, chat and delivery.

@@ -150,6 +150,10 @@ func newFixture(t *testing.T) *fixture {
 			<-r.Context().Done()
 			return
 		}
+		if last == "delegate now" {
+			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"delegate_to_hrn","arguments":"{\"prompt\":\"plan\",\"dir\":\".\"}"}}]}}]}`)
+			return
+		}
 		if last == "use whole budget" {
 			fmt.Fprint(w, `{"choices":[{"message":{"content":"partial answer"}}],"usage":{"completion_tokens":200000}}`)
 			return
