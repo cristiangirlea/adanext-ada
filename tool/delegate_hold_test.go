@@ -40,6 +40,29 @@ func TestHoldStopsApprovedDelegations(t *testing.T) {
 			t.Errorf("detail = %s", failed.Detail)
 		}
 	})
+	t.Run("unreadable between retries", func(t *testing.T) {
+		root := t.TempDir()
+		marker := filepath.Join(t.TempDir(), "started")
+		t.Setenv("ADA_TEST_DELEGATE", "1")
+		t.Setenv("ADA_TEST_DELEGATE_STATUS", "error")
+		t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+		r, ctx, _ := retryRegistry(t, "readonly", root, true)
+		ctx = tool.WithDelegationHold(ctx, func() (bool, error) {
+			if startedRuns(t, marker) > 0 {
+				return false, errors.New("hold file unreadable")
+			}
+			return false, nil
+		})
+		_, err := r.Run(ctx, "delegate_to_hrn", retryInput(root, 2))
+		var failed *tool.RunFailed
+		if !errors.As(err, &failed) || startedRuns(t, marker) != 1 {
+			t.Fatalf("Run = %v; runs = %d", err, startedRuns(t, marker))
+		}
+		// /release cannot lift a hold Ada cannot read, so the report must not offer it.
+		if !strings.Contains(failed.Report, "could not read the delegation hold") || strings.Contains(failed.Report, "/release") {
+			t.Fatalf("report = %s", failed.Report)
+		}
+	})
 	t.Run("during approval", func(t *testing.T) {
 		root := t.TempDir()
 		marker := filepath.Join(t.TempDir(), "started")

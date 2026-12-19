@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -195,10 +196,15 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 			if len(details) == 0 {
 				return "", held
 			}
+			next := "Send /release, then tell me if you want me to try again."
+			if errors.Is(held, ErrHoldUnreadable) {
+				// /release cannot help when the hold itself cannot be read.
+				next = "Ada could not read the delegation hold for this chat; the error is in Ada's log."
+			}
 			return "", &RunFailed{
 				Detail: strings.Join(details, "\n\n") + "\n\nNot started again: " + held.Error(),
 				Report: "Stopped: the delegated run did not succeed, and I did not start it again because delegation is on hold.\n- " +
-					strings.Join(reports, "\n- ") + "\nSend /release, then tell me if you want me to try again.",
+					strings.Join(reports, "\n- ") + "\n" + next,
 			}
 		}
 		text, failed, err := t.attempt(ctx, d.task)

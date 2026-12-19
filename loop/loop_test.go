@@ -494,3 +494,53 @@ func TestTurnGoesOnWhenDelegationIsHeld(t *testing.T) {
 		})
 	}
 }
+
+// The note also ends a turn that a time limit or a refusal stops after a held call.
+func TestHeldNoteOnTimeoutAndRefusal(t *testing.T) {
+	held := func(ctx context.Context) context.Context {
+		return tool.WithDelegationHold(ctx, func() (bool, error) { return true, nil })
+	}
+	delegate := provider.Response{Content: []provider.Block{{Type: "tool_use", ID: "held", Name: "delegate_to_hrn", Input: json.RawMessage(`{}`)}}}
+	t.Run("timeout", func(t *testing.T) {
+		registry := &tool.Registry{}
+		if err := registry.Add(delegateTool(func() { t.Error("a held delegation ran") })); err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		p := loopProvider(func(ctx context.Context, _ provider.Request) (provider.Response, error) {
+			if calls++; calls == 1 {
+				return delegate, nil
+			}
+			<-ctx.Done()
+			return provider.Response{}, ctx.Err()
+		})
+		l := Loop{Provider: p, Tools: registry, Budget: Budget{Timeout: 100 * time.Millisecond}}
+		answer, _, err := l.Turn(held(t.Context()), nil, "wait")
+		if want := "Stopped: the timeout budget (100ms) was reached.\n\n" + HeldNote; err != nil || answer != want {
+			t.Fatalf("Turn = %q, %v; want %q", answer, err, want)
+		}
+	})
+	t.Run("refusal", func(t *testing.T) {
+		registry := &tool.Registry{Recorder: approval.Log(t.TempDir())}
+		for _, add := range []tool.Tool{delegateTool(func() { t.Error("a held delegation ran") }), writeTool(func() { t.Error("a refused write ran") })} {
+			if err := registry.Add(add); err != nil {
+				t.Fatal(err)
+			}
+		}
+		calls := 0
+		p := loopProvider(func(context.Context, provider.Request) (provider.Response, error) {
+			if calls++; calls == 1 {
+				return delegate, nil
+			}
+			return provider.Response{Content: []provider.Block{{Type: "tool_use", ID: "write", Name: "write_tool", Input: json.RawMessage(`{}`)}}}, nil
+		})
+		ctx := approval.WithApprover(held(t.Context()), askFunc(func(context.Context, approval.Request) (approval.Decision, error) {
+			return approval.Decision{By: "chat"}, nil
+		}))
+		l := Loop{Provider: p, Tools: registry}
+		answer, history, err := l.Turn(ctx, nil, "wait")
+		if want := "Not run: write_tool was not approved. I am waiting for you.\n\n" + HeldNote; err != nil || answer != want || history[len(history)-1].Text() != want {
+			t.Fatalf("Turn = %q, %v; want %q", answer, err, want)
+		}
+	})
+}
