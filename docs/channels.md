@@ -35,8 +35,8 @@ whose `secret_env` names a variable Ada passes to other programs (`PATH`,
 name; see [Security](security.md#environment)), since that program would get
 the plugin's token too. Two enabled channels whose manifests name the same
 `secret_env` both fail to start, so neither plugin gets the other's token. A plugin
-still runs as the same user as Ada; separating them belongs to the isolation
-slice. The hosts list
+still runs as the same user as Ada (see
+[Security](security.md#what-it-does-not-cover-yet)). The hosts list
 documents intended network destinations: each entry is an exact host name or
 `*.` and a domain of at least two labels, matching exactly one label before it
 (`*.discord.gg` matches `gateway-us-east1-b.discord.gg`, not `a.b.discord.gg`).

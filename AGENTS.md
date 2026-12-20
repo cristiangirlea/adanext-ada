@@ -3,8 +3,9 @@
 One Go module: Ada's conversation loop, model provider layer, sessions and memory, the host for
 channel plugins (pairing, allowlists, delivery), approvals, scheduled jobs and learning
 proposals. Coding work is delegated to hrn (cristiangirlea/harness); chat apps are plugins from
-cristiangirlea/adanext-channels. Scheduled scripts run directly under the Ada account.
-Issue #8 tracks command isolation through cristiangirlea/adanext-exec.
+cristiangirlea/adanext-channels. Scheduled scripts run through cristiangirlea/adanext-exec and
+can run isolated, in a container or as a low-privilege account (`docs/security.md`). Issue #8
+tracks what is left: delegated hrn runs through the gate.
 
 Issue #1 is the epic and lists the slices in order; take one slice per branch. `docs/` describes
 the behaviour that is built; the open slices' issues are the design for the rest.
@@ -23,7 +24,7 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | `schedule/` | Scheduled jobs. |
 | `learn/` | Learning proposals and decisions: profile facts, project knowledge, coding skills. |
 | `hrnexec/` | Runs hrn: delegated tasks, knowledge and skill evaluations. |
-| `isolation/` | Runs work from a chat or a schedule in a container or as a low-privilege account, with the gate inside. |
+| `isolation/` | Runs scheduled script jobs in a container or as a low-privilege account, with the gate inside. |
 | `internal/` | The adanext-exec gate, the egress proxy and host rules, process trees for plugins, terminal output, strict JSON objects. |
 | `docs/` | One page per area; README links them. |
 | `.claude/hooks/` | gofmt, push and hidden-character checks; their tests run in CI. |
