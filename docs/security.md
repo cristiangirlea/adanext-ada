@@ -66,8 +66,9 @@ yourself, such as a token for another tool, reach none of these programs.
 
 ## Isolation
 
-Scheduled script jobs can run isolated, in a container or as a low-privilege account, and
-delegations from a chat channel or a schedule are then refused. The container setting:
+Scheduled script jobs can run isolated, in a container or as a low-privilege account;
+delegations from a chat channel or a schedule are then refused, and `ada serve` skips its
+knowledge review. The container setting:
 
 ```json
 "isolation": {
@@ -139,6 +140,17 @@ proxy's loopback port there.
 - **Delegated hrn runs** started from a chat channel or a schedule are refused: hrn needs a
   model's network and its agent programs, which an isolated run does not have yet. A
   delegation from `ada chat` at this computer runs as before.
+- **The knowledge review** of `ada serve`, the sweep that proposes
+  [project knowledge](learning.md#project-knowledge-from-delegated-runs), is skipped for the
+  same reason, in container and in user mode: it would start an hrn run on this computer,
+  outside the isolation. When the sweep is on (`learning.propose_every`) and the knowledge
+  review is configured, `ada serve` prints one diagnostic naming the mode when it starts.
+  The fact and skill reviews of the sweep still run. The skill review starts no hrn run: it
+  reads the finished run's record with `hrn show --json` and the repository with git, and
+  asks Ada's own chat provider (see
+  [Skills from delegated runs](learning.md#skills-from-delegated-runs)). The delegated runs
+  stay pending, and `ada learn propose` at this computer reviews them as before. This lasts
+  until hrn can run through the gate and its proxy (cristiangirlea/harness#1015).
 
 Container mode needs a Linux host with a rootful Docker, or podman (Ada adds
 `--userns=keep-id`). Hosts for a job need Docker Engine: `egress` is refused under podman, whose
@@ -368,8 +380,6 @@ yet](#what-it-does-not-cover-yet).
   directory. Ada keeps only the gate's day files from it, at most 1 MiB per call or per proxy,
   and says so in the job's output and Ada's log when it had to leave the rest; read those
   lines as the gate's record of that container, not as proof.
-- In container mode the learning pass of `ada serve` that proposes project knowledge still
-  starts hrn on the host; how it should run is open (#38).
 - Delegated hrn runs do not yet go through the gate; that waits for hrn to accept the gate per
   task (cristiangirlea/harness#1015).
 - Without isolation, a program still runs as the account running Ada and can read the files

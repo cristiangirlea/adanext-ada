@@ -179,7 +179,7 @@ func newServeService(settings config.Settings, conversation *config.App, diagnos
 	service := channel.Service{
 		Store: conversation.Store, Loop: conversation.Loop, Owner: settings.Owner,
 		Idle: settings.SessionIdle, History: settings.HistoryMessages,
-		WithoutEnv: settings.ProviderKeyEnv(), Gate: &settings.Exec,
+		WithoutEnv: settings.ProviderKeyEnv(), Gate: &settings.Exec, Isolation: settings.Isolation,
 		ProposeEvery: settings.Learning.ProposeEvery, OfferTTL: settings.Learning.OfferTTL,
 		WorkspaceRoots: settings.WorkspaceRoots, Knowledge: settings.KnowledgeReview(),
 		Status: func(line string) {

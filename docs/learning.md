@@ -106,6 +106,14 @@ read the runs. Both propose and inspect use `hrn.timeout` (default 30 minutes).
 Ada budgets ten minutes per run, rounding down to a whole number of runs and
 keeping the batch between one and ten. The default timeout allows three runs.
 
+While `isolation.mode` is `container` or `user`, the serve sweep skips this
+review: it would start an hrn run on this computer, outside the isolation.
+When the review is configured and `learning.propose_every` is not `"0"`,
+`ada serve` prints one diagnostic naming the mode when it starts. The fact and
+skill reviews of the sweep still run. The delegated runs stay pending, and
+`ada learn propose` at this computer reviews them. See
+[Security](security.md#isolation).
+
 This feature requires an hrn build supporting `hrn knowledge propose -json`
 and its per-run outcomes. [Minimum hrn contract (harness#998)](https://github.com/cristiangirlea/harness/issues/998).
 Ada passes explicit run IDs and an output path. In a valid report (exit 0

@@ -13,6 +13,7 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/learn"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -38,6 +39,8 @@ type Service struct {
 	Idle         time.Duration
 	History      int
 	WithoutEnv   []string
+	// Isolation skips the knowledge review, which starts hrn on this computer.
+	Isolation isolation.Settings
 	// Gate runs the proxy of a channel whose egress is gate.
 	Gate    *execgate.Gate
 	Status  func(string)
