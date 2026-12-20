@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. The format foll
 - hrn: a delegated run shows its run ID and progress while it runs, on stderr in `ada chat` and as at most four replies per run in a channel; each line is one tool call or command, with likely credentials replaced by `[redacted]` (#36)
 - answers: when an answer needs a fact Ada was not given, such as a price, an address or a date, she asks for it instead of guessing; a scheduled job then sends its chat a short notice of what to add to its prompt, not the answer, and its run is recorded as `needs input` (#46)
 - hrn: a delegation can carry `retries` (up to 2) when you ask for them. It then asks for approval even in readonly mode, the approval shows the count, and the report covers every attempt (#84)
+- desktop: with `desktop.enabled`, `ada serve` shows pages in a browser on your computer, opened with a link from `ada desktop`. There you talk to Ada in the same conversation as your chats, answer the requests she makes there, and manage paired people, jobs, facts and learning proposals (#9)
+- channels: send `/hold` to keep Ada from delegating to hrn in that chat until you send `/release`; `ada chat` and the desktop take the same two commands, each with a hold of its own (#117)
 
 ### Changed
 
@@ -32,6 +34,7 @@ All notable changes to this project are documented in this file. The format foll
 - learn: canceling `ada learn measure` while it waits for another command to release the learning data no longer lets the next command save the canceled result; if Ada cannot clear that result, it reports the error (#81)
 - hrn: a delegated run that ends in an error or a timeout, or that hrn rejects or cannot start, now ends the turn with Ada's report of the run ID, status, errors and answer, instead of letting the model start the same work again without telling you (#84)
 - memory: `search_memory` and `ada search` no longer cut a word such as `owner/repo#105` in the middle unless it is longer than the 300-byte excerpt, and mark left-out text with `...`; each hit says whether it quotes an earlier message from you, Ada or a tool result, or an hrn run, to keep it from being taken for your current message (#85)
+- learn: while knowledge review waits after a failure, `ada serve` reports the wait once per next attempt instead of at every check (#118)
 
 ### Security
 
@@ -39,6 +42,8 @@ All notable changes to this project are documented in this file. The format foll
 - cli: a failed chat turn's error prints on stderr as one escaped line, so a model service's error response can no longer move the cursor or add a fake line; `ada sessions` and `ada profile list` show invisible characters in origins and facts, such as bidi marks, as visible escapes; stored data is unchanged (#60)
 - cli: when any `ada` command fails, its error prints on stderr with escape sequences, bidi marks and line breaks inside it shown as visible escapes, so text an error carries can no longer move the cursor or add a fake line; several errors reported together still get one line each (#72)
 - cli: an unknown flag or a bad flag value is reported only as that one escaped line on stderr, no longer also on stdout with the name or value as typed; the warning logged when a delegated run cannot be recorded for knowledge review escapes the run ID and the error (#75)
+- channels: approval requests, learning offers and progress notes sent to a chat show invisible characters, such as bidi marks, as visible escapes, so the text above **Approve** can no longer read differently from what would run (#125)
+- cli: letters that look blank, such as Hangul fillers, and text hidden in variation selectors now print as visible escapes too (#125)
 
 ## [0.1.1] - 2026-12-04
 
