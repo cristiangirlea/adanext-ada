@@ -1,10 +1,11 @@
 # Ada's conversation loop
 
 Run `ada chat [-config FILE]` to read a message per line and print each answer.
-An answer is printed as data: control and invisible format characters (terminal
-escape sequences, bidi controls, zero-width characters, line and paragraph
-separators, a lone carriage return) appear as escapes such as `\x1b`, while
-line breaks and tabs are kept and `\r\n` becomes a line break. A turn that
+An answer is printed as data: control, invisible and blank-looking characters
+(terminal escape sequences, bidi controls, zero-width characters, blank letters,
+line and paragraph separators, a lone carriage return) appear as escapes such as
+`\x1b`, while line breaks, tabs and the style mark of an emoji are kept and `\r\n`
+becomes a line break. A turn that
 fails prints its error on stderr as one line with the same characters, line
 breaks included, escaped, and the chat goes on. The default settings path is `adanext-ada/settings.json` under the user
 configuration directory. `ada version` prints the build version. When a command
