@@ -178,7 +178,7 @@ func TestApprovalSummaryFitsOneDelivery(t *testing.T) {
 		t.Fatal(len(ds))
 	}
 	text := ds[0].Text
-	if !strings.HasPrefix(text, "start\ufffd") || !strings.HasSuffix(text, "[truncated]") || !utf8.ValidString(text) || len(text) > p.MaxEventText {
+	if !strings.HasPrefix(text, `start\x1b`) || !strings.HasSuffix(text, "[truncated]") || !utf8.ValidString(text) || len(text) > p.MaxEventText {
 		t.Fatal("summary not safely truncated")
 	}
 	cancel()

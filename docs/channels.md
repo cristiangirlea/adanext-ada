@@ -71,7 +71,8 @@ chat` takes the same two commands.
 
 When a tool needs approval, Ada sends its summary with **Approve** and **Deny**
 buttons. Only the original sender in the same channel and chat can answer that
-prompt. Typed text cannot grant approval. The deadline is `approvals.timeout`.
+prompt. Typed text cannot grant approval. Control, invisible and blank-looking
+characters in the summary appear as escapes such as `\u202e`. The deadline is `approvals.timeout`.
 `ada approvals` shows the decision and the channel that made it.
 
 When groups are disabled, Ada can offer [learning proposals](learning.md)
