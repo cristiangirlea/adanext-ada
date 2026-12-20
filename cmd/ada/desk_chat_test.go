@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,18 +37,28 @@ func (m countOrWrite) Complete(ctx context.Context, r provider.Request) (provide
 	switch {
 	case last.Content[0].Type == "tool_result":
 		block.Text = last.Content[0].Text
-	case last.Text() == "write":
-		block = provider.Block{Type: "tool_use", Name: "write", ID: "call", Input: json.RawMessage(`{}`)}
+	case last.Text() == "write" || last.Text() == "delegate":
+		block = provider.Block{Type: "tool_use", Name: last.Text(), ID: "call", Input: json.RawMessage(`{}`)}
 	}
 	return provider.Response{Content: []provider.Block{block}}, nil
+}
+
+type countDelegations struct{ atomic.Int32 }
+
+func (*countDelegations) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "delegate"} }
+func (*countDelegations) Effect() tool.Effect     { return tool.DelegateEffect }
+func (c *countDelegations) Run(context.Context, json.RawMessage) (string, error) {
+	c.Add(1)
+	return "delegated", nil
 }
 
 // deskChat is one owner with a chat channel and the desktop.
 type deskChat struct {
 	*fixture
 	*channel.Desk
-	model countOrWrite
-	write *writeTool
+	model       countOrWrite
+	write       *writeTool
+	delegations countDelegations
 }
 
 func startDeskChat(t *testing.T) *deskChat {
@@ -66,8 +77,10 @@ func startDeskChat(t *testing.T) *deskChat {
 	t.Cleanup(unlock)
 	d := &deskChat{fixture: f, write: new(writeTool), model: countOrWrite{make(chan struct{}, 1), make(chan struct{})}}
 	registry := &tool.Registry{Recorder: approval.Log(f.dir), ApprovalTimeout: time.Minute}
-	if err := registry.Add(d.write); err != nil {
-		t.Fatal(err)
+	for _, offered := range []tool.Tool{d.write, &d.delegations} {
+		if err := registry.Add(offered); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := channel.Service{WithoutEnv: []string{"LANG"}, Store: store, Loop: &loop.Loop{Provider: d.model, Tools: registry}, Owner: "owner", Idle: time.Hour, History: 40}
 	if d.Desk, err = s.NewDesk(); err != nil {
@@ -169,6 +182,30 @@ func TestStopReachesChatAndDesktop(t *testing.T) {
 	inbox, err := os.ReadFile(filepath.Join(f.dir, "channels", "echo", "inbox.jsonl"))
 	if err != nil || !strings.Contains(string(inbox), `"processed":"dropped"`) {
 		t.Fatalf("the dropped chat message would come back: %s, %v", inbox, err)
+	}
+}
+
+func TestDesktopHoldIsForTheDesktopOnly(t *testing.T) {
+	f := startDeskChat(t)
+	delegate := func(want int) string {
+		t.Helper()
+		f.say("delegate")
+		view := f.until("the desktop's turn", func(v channel.DeskView) bool { return !v.Busy && len(v.Messages) == want })
+		return view.Messages[want-1].Text
+	}
+	f.say("/hold")
+	if got := delegate(3); !strings.HasSuffix(got, loop.HeldNote) || f.delegations.Load() != 0 {
+		t.Fatalf("held on the desktop: %q, %d delegations", got, f.delegations.Load())
+	}
+	f.chat("chat", "delegate")
+	if d := f.delivery(); d.Text != "delegated" || f.delegations.Load() != 1 {
+		t.Fatalf("the desktop's hold reached the chat: %q", d.Text)
+	} else {
+		f.delivered(d)
+	}
+	f.say("/release")
+	if got := delegate(9); got != "delegated" || f.delegations.Load() != 2 {
+		t.Fatalf("after /release: %q, %d delegations", got, f.delegations.Load())
 	}
 }
 

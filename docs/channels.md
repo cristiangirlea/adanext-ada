@@ -70,7 +70,7 @@ answered at once, even during a turn, and a hold applies to the running turn's
 next delegation. The hold belongs to you in that chat: it outlasts `/new`, idle
 sessions and restarts, and a hold in one chat does not hold another. If Ada
 cannot change the hold, the reply says so and the channel keeps serving. `ada
-chat` takes the same two commands.
+chat` and the desktop take the same two commands, each with a hold of its own.
 
 When a tool needs approval, Ada sends its summary with **Approve** and **Deny**
 buttons. Only the original sender in the same channel and chat can answer that

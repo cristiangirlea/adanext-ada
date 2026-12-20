@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -109,5 +111,32 @@ func TestTalk(t *testing.T) {
 	}
 	if strings.Contains(f.logged(), "please") || strings.Contains(f.logged(), "break") {
 		t.Fatal("the conversation is in the log", f.logged())
+	}
+}
+
+func TestRepeatedFaultIsLoggedOnce(t *testing.T) {
+	f := start(t, loopback)
+	f.signIn(f.client)
+	f.write("sessions/broken/meta.json", "not a session")
+	broken := func() {
+		t.Helper()
+		for range 3 {
+			if status, text := f.request(f.client, "GET", "/api/talk", nil, nil); status != 500 {
+				t.Fatal(status, text)
+			}
+		}
+	}
+	broken()
+	if n := strings.Count(f.logged(), "desktop talk:"); n != 1 {
+		t.Fatalf("logged %d times: %s", n, f.logged())
+	}
+	if err := os.RemoveAll(filepath.Join(f.dir, "sessions", "broken")); err != nil {
+		t.Fatal(err)
+	}
+	f.get("/api/talk", new(talkView))
+	f.write("sessions/broken/meta.json", "not a session")
+	broken()
+	if n := strings.Count(f.logged(), "desktop talk:"); n != 2 {
+		t.Fatalf("a fault that came back: logged %d times: %s", n, f.logged())
 	}
 }

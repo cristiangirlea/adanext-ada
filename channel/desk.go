@@ -114,7 +114,7 @@ func (d *Desk) Say(text string) error {
 		d.update(func() { d.notice = reply })
 		return nil
 	}
-	if reply, ok, err := HoldCommand(s.Store, s.Owner, "cli", "desktop", text, false); ok {
+	if reply, ok, err := HoldCommand(s.Store, s.Owner, d.origin().Channel, d.origin().Chat, text, false); ok {
 		if err != nil {
 			return err
 		}
