@@ -37,7 +37,7 @@ func TestMCPBrowserSupport(t *testing.T) {
 	for _, optional := range []bool{false, true} {
 		servers := []tool.MCPConfig{{Name: "lab", URL: "https://mcp.example.invalid/mcp", Tools: []string{"status"}, Effect: tool.Read, Optional: optional}}
 		var log strings.Builder
-		err := prepareServers(t.Context(), &servers, &log, false, func(context.Context, string, string, func(string) error) (*http.Client, error) {
+		err := prepareServers(t.Context(), &servers, &log, nil, false, func(context.Context, string, string, func(string) error) (*http.Client, error) {
 			t.Fatal("unexpected discovery without browser support")
 			return nil, nil
 		})
@@ -56,7 +56,7 @@ func TestMCPSignInDeadline(t *testing.T) {
 	defer cancel()
 	servers := []tool.MCPConfig{{Name: "lab", URL: "https://mcp.example.invalid/mcp", Tools: []string{"status"}, Effect: tool.Read, Optional: true}}
 	started := false
-	err := prepareServers(ctx, &servers, io.Discard, true, func(login context.Context, _ string, _ string, _ func(string) error) (*http.Client, error) {
+	err := prepareServers(ctx, &servers, io.Discard, nil, true, func(login context.Context, _ string, _ string, _ func(string) error) (*http.Client, error) {
 		started = true
 		<-login.Done()
 		return nil, tool.ErrMCPUnavailable
@@ -81,7 +81,7 @@ func TestPrepareServers(t *testing.T) {
 				{Name: "main", URL: "https://mcp.example.invalid/mcp/main", Tools: []string{"status"}, Effect: tool.Read},
 			}
 			var diagnostics strings.Builder
-			err := prepareServers(t.Context(), &servers, &diagnostics, true, func(_ context.Context, url, issuer string, _ func(string) error) (*http.Client, error) {
+			err := prepareServers(t.Context(), &servers, &diagnostics, nil, true, func(_ context.Context, url, issuer string, _ func(string) error) (*http.Client, error) {
 				if strings.HasSuffix(url, "/opt") && (tc.err != nil || tc.name == "no client") {
 					return nil, tc.err
 				}

@@ -308,7 +308,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		return fmt.Errorf("usage: ada chat [-config FILE] [-new | -resume ID]")
 	}
 	if args[0] == "chat" {
-		if err := signInChatServers(ctx, &settings.MCPServers, diagnostics); err != nil {
+		if err := signInChatServers(ctx, &settings.MCPServers, diagnostics, settings.ProviderKeyEnv()); err != nil {
 			return err
 		}
 	}
