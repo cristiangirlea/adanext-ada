@@ -37,13 +37,9 @@ func TestChatApprovalAndOwnerHistory(t *testing.T) {
 		case 1:
 			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"delegate_to_hrn","arguments":%q}}]}}]}`, task)
 		case 2:
-			if !bytes.Contains(body, []byte("delegate to hrn:")) {
-				t.Errorf("missing launch error in model request: %s", body)
-			}
-			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"Skipped."}}]}`)
-		case 3:
-			if !bytes.Contains(body, []byte("next question")) {
-				t.Errorf("missing next chat line: %s", body)
+			// A launch failure ends its turn; the next turn's history carries the error.
+			if !bytes.Contains(body, []byte("delegate to hrn:")) || !bytes.Contains(body, []byte("next question")) {
+				t.Errorf("missing launch error or next chat line in model request: %s", body)
 			}
 			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"Next answer."}}]}`)
 		default:
@@ -80,7 +76,9 @@ func TestChatApprovalAndOwnerHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.Close()
-	if calls.Load() != 3 || !strings.Contains(diag.String(), "Ada asks to write:") || output.String() != "Skipped.\nNext answer.\n" {
+	if calls.Load() != 2 || !strings.Contains(diag.String(), "Ada asks to write:") ||
+		!strings.HasPrefix(output.String(), "Stopped: the delegated run did not succeed, and I did not start it again.\n- hrn could not run the task: ") ||
+		!strings.HasSuffix(output.String(), "Tell me if you want me to try again.\nNext answer.\n") {
 		t.Fatalf("chat output %q, stderr %q", output.String(), diag.String())
 	}
 	fields := strings.Fields(diag.String())
@@ -289,5 +287,31 @@ func TestChatResumesAfterApprovalExpiry(t *testing.T) {
 	line, err := cli.read(t.Context(), nil)
 	if err != nil || line.text != "next question" {
 		t.Fatalf("next chat line = %q, %v", line.text, err)
+	}
+}
+
+func TestCLIApprovalEndedByTurnIsNotExpired(t *testing.T) {
+	in, w := io.Pipe()
+	defer w.Close()
+	out := make(promptSink, 4)
+	cli := newCLISurface(in, out)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	d, err := cli.Ask(ctx, cliRequest("first"))
+	if d.Approved || d.Reason == "expired" || err == nil {
+		t.Fatalf("decision = %+v, %v", d, err)
+	}
+	select {
+	case prompt := <-out:
+		if !strings.HasPrefix(prompt, "Ada asks to write") {
+			t.Fatal(prompt)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no prompt")
+	}
+	select {
+	case msg := <-out:
+		t.Fatalf("unexpected notice %q", msg)
+	default:
 	}
 }

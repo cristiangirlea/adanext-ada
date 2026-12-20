@@ -83,7 +83,7 @@ func memoryCommand(command string, args []string, settings config.Settings, stor
 				return err
 			}
 			for _, f := range facts {
-				if _, err := fmt.Fprintf(out, "%s\t%s\n", f.ID, f.Text); err != nil {
+				if _, err := fmt.Fprintf(out, "%s\t%s\n", f.ID, terminalField(f.Text)); err != nil {
 					return err
 				}
 			}
@@ -111,7 +111,7 @@ func memoryCommand(command string, args []string, settings config.Settings, stor
 		for _, s := range sessions {
 			var origins []string
 			for _, o := range s.Origins {
-				origins = append(origins, fmt.Sprintf("%s/%s/%s", o.Channel, o.Chat, o.Sender))
+				origins = append(origins, fmt.Sprintf("%s/%s/%s", terminalField(o.Channel), terminalField(o.Chat), terminalField(o.Sender)))
 			}
 			first, err := store.FirstUserLine(s.ID)
 			if err != nil {
@@ -156,9 +156,42 @@ func main() {
 		return
 	}
 	if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		printError(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// parseFlags prints only the usage for -h; a parse error names what was typed, so it reaches the user once, escaped, through main.
+func parseFlags(flags *flag.FlagSet, args []string, out io.Writer) error {
+	flags.SetOutput(io.Discard)
+	err := flags.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		flags.SetOutput(out)
+		flags.Usage()
+	}
+	return err
+}
+
+// printError writes err as escaped lines: one per joined error, so no text inside an error can start a line.
+func printError(w io.Writer, err error) {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := joined.Unwrap()
+		messages := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if part == nil {
+				break
+			}
+			messages = append(messages, part.Error())
+		}
+		// Only errors.Join's layout is split; an error wrapping several with its own text stays one line.
+		if len(parts) > 0 && len(messages) == len(parts) && err.Error() == strings.Join(messages, "\n") {
+			for _, part := range parts {
+				printError(w, part)
+			}
+			return
+		}
+	}
+	fmt.Fprintln(w, terminalField(err.Error()))
 }
 
 func buildConversation(s config.Settings) (*config.App, error) {
@@ -210,7 +243,6 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		return isolationCommand(args[1:], in, diagnostics)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	flags.SetOutput(out)
 	path := flags.String("config", "", "settings file")
 	var fresh bool
 	var resume string
@@ -227,7 +259,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	default:
 		return errors.New(usage)
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := parseFlags(flags, args[1:], out); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -275,12 +307,20 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		}
 		return fmt.Errorf("usage: ada chat [-config FILE] [-new | -resume ID]")
 	}
+	if args[0] == "chat" {
+		if err := signInChatServers(ctx, &settings.MCPServers, diagnostics); err != nil {
+			return err
+		}
+	}
 	conversation, err := buildConversation(settings)
 	if err != nil {
 		return err
 	}
 	defer conversation.Tools.Close()
 	defer conversation.Store.Close()
+	for _, name := range conversation.UnavailableMCP {
+		reportUnavailableMCP(diagnostics, name)
+	}
 	store := conversation.Store
 	unlock, err := store.LockSessions()
 	if err != nil {
@@ -331,6 +371,14 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 
 	surface := newCLISurface(in, diagnostics)
 	ctx = approval.WithApprover(approval.WithSession(ctx, session.ID), surface)
+	ctx = tool.WithProgress(ctx, func(line tool.Progress) { _ = surface.printDiagnostic(line.Text) })
+	ctx = tool.WithDelegationHold(ctx, func() (bool, error) {
+		held, err := store.DelegationHeld(user, "cli", "local")
+		if err != nil {
+			surface.printDiagnostic(terminalField("read delegation hold: " + err.Error()))
+		}
+		return held, err
+	})
 	for {
 		line, err := surface.read(ctx, nil)
 		if errors.Is(err, io.EOF) {
@@ -338,6 +386,16 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		}
 		if err != nil {
 			return fmt.Errorf("read chat input: %w", err)
+		}
+		if reply, ok, err := channel.HoldCommand(store, user, "cli", "local", line.text, false); ok {
+			if err != nil {
+				surface.printDiagnostic(terminalField(err.Error()))
+				continue
+			}
+			if _, err := fmt.Fprintln(out, reply); err != nil {
+				return fmt.Errorf("print answer: %w", err)
+			}
+			continue
 		}
 		turn, stop := signal.NotifyContext(ctx, os.Interrupt)
 		answer, next, err := conversation.Turn(turn, history, line.text)
@@ -350,7 +408,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			if interrupted && errors.Is(err, context.Canceled) {
 				surface.printDiagnostic("Turn canceled.")
 			} else {
-				surface.printDiagnostic(err.Error())
+				surface.printDiagnostic(terminalField(err.Error()))
 			}
 			continue
 		default:
@@ -359,7 +417,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			}
 			history = memory.HistoryWindow(next, settings.HistoryMessages)
 		}
-		if _, err := fmt.Fprintln(out, answer); err != nil {
+		if _, err := fmt.Fprintln(out, terminal.Text(answer)); err != nil {
 			return fmt.Errorf("print answer: %w", err)
 		}
 	}
@@ -458,8 +516,8 @@ func (s *cliSurface) waitLine(ctx context.Context) (cliLine, error) {
 	}
 }
 
-func (s *cliSurface) Ask(ctx context.Context, r approval.Request) (approval.Decision, error) {
-	ctx, cancel := context.WithDeadline(ctx, r.Expires)
+func (s *cliSurface) Ask(turn context.Context, r approval.Request) (approval.Decision, error) {
+	ctx, cancel := context.WithDeadline(turn, r.Expires)
 	defer cancel()
 	line, err := s.read(ctx, func() (string, error) {
 		const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -481,7 +539,7 @@ func (s *cliSurface) Ask(ctx context.Context, r approval.Request) (approval.Deci
 	})
 	d := approval.Decision{By: "cli", At: time.Now().UTC(), Reason: "denied"}
 	switch {
-	case !d.At.Before(r.Expires) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case !d.At.Before(r.Expires) || errors.Is(ctx.Err(), context.DeadlineExceeded) && turn.Err() == nil:
 		d.Reason = "expired"
 		if err := s.printDiagnostic("Approval expired; nothing was run."); err != nil {
 			return d, fmt.Errorf("print approval expiry: %w", err)

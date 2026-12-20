@@ -3,7 +3,8 @@
 One Go module: Ada's conversation loop, model provider layer, sessions and memory, the host for
 channel plugins (pairing, allowlists, delivery), approvals, scheduled jobs and learning
 proposals. Coding work is delegated to hrn (cristiangirlea/harness); chat apps are plugins from
-cristiangirlea/adanext-channels; commands go through cristiangirlea/adanext-exec.
+cristiangirlea/adanext-channels. Scheduled scripts run directly under the Ada account.
+Issue #8 tracks command isolation through cristiangirlea/adanext-exec.
 
 Issue #1 is the epic and lists the slices in order; take one slice per branch. `docs/` describes
 the behaviour that is built; the open slices' issues are the design for the rest.
@@ -86,3 +87,10 @@ maintainer's machines.
   finding. No emoji, no AI attribution anywhere.
 - Tests first, seen failing. Files are LF (`.gitattributes`). Secrets are never read, printed or
   committed. Small diffs: don't restyle what you didn't change. Not sure? Ask, with one proposal.
+- **Changelog and releases.** `CHANGELOG.md` follows Keep a Changelog. A change users get has its
+  line under `## [Unreleased]`, added in one Markdown-only changelog PR after the code PRs merge
+  (one per batch; CI-, test- and internal-docs-only changes skip it). A release, only when a
+  maintainer asks, is a prep PR that moves those lines under `## [X.Y.Z] - YYYY-MM-DD`, leaves
+  Unreleased empty, updates the compare links and every place naming the version, and says "Part
+  of #N", never a closing keyword; after it merges with CI green, a maintainer tags `vX.Y.Z` on that
+  merge commit and the GitHub release notes are that section.

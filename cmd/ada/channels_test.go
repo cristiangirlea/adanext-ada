@@ -99,6 +99,12 @@ func TestMain(m *testing.M) {
 		relay(os.Stdin, conn, p.ParseHostLineV2)
 		os.Exit(0)
 	}
+	// The fake-channel paths come first; this argument runs the real ada command with the rest.
+	if len(os.Args) > 1 && os.Args[1] == "ada-run-main" {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		main()
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -168,6 +174,19 @@ func newFixture(t *testing.T) *fixture {
 		if last == "block" {
 			f.blocking <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if last == "wait, then delegate" {
+			f.blocking <- struct{}{}
+			select {
+			case <-f.release:
+			case <-r.Context().Done():
+				return
+			}
+			last = "delegate now"
+		}
+		if last == "delegate now" {
+			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"delegate_to_hrn","arguments":"{\"prompt\":\"plan\",\"dir\":\".\"}"}}]}}]}`)
 			return
 		}
 		if last == "use whole budget" {
@@ -842,6 +861,77 @@ func TestRestartSkipsUnpairedSender(t *testing.T) {
 	outbox, err := os.ReadFile(filepath.Join(dir, "outbox.jsonl"))
 	if err != nil || bytes.Contains(outbox, []byte("unfinished")) || f.calls.Load() != 1 {
 		t.Fatalf("unexpected replay: calls=%d, outbox=%s, err=%v", f.calls.Load(), outbox, err)
+	}
+}
+
+func TestStopDropsQueuedMessages(t *testing.T) {
+	f := newFixture(t)
+	f.manifest()
+	other := f.configureSecond()
+	f.start()
+	f.connect("echo")
+	other.connect("second")
+	f.inbound("running", "alice", "block", false)
+	f.ack("running")
+	select {
+	case <-f.blocking:
+	case <-time.After(3 * time.Second):
+		t.Fatal("turn did not start")
+	}
+	// Both senders are the same user, so these wait behind the running turn.
+	f.inbound("earlier", "alice", "delegate the fix again", false)
+	f.ack("earlier")
+	other.inbound("queued-new", "bob", "/new", false)
+	other.ack("queued-new")
+	f.inbound("stop", "alice", "/stop", false)
+	f.ack("stop")
+	if d := f.delivery(); d.Text != "Stopped. 2 waiting messages were dropped." {
+		t.Fatal(d.Text)
+	} else {
+		f.delivered(d)
+	}
+	// The stopped turn unwinds on its own worker; wait until nothing runs.
+	var barrier *p.Deliver
+	for i := 0; ; i++ {
+		id := fmt.Sprintf("barrier%d", i)
+		f.inbound(id, "alice", "/stop", false)
+		f.ack(id)
+		if barrier = f.delivery(); barrier.Text == "Nothing is running." {
+			break
+		}
+		if i == 50 {
+			t.Fatalf("still running: %q", barrier.Text)
+		}
+		f.delivered(barrier)
+		time.Sleep(20 * time.Millisecond)
+	}
+	f.shutdown()
+	// A restart replays only messages without a processed marker, then resends the undelivered reply.
+	f.start()
+	f.connect("echo")
+	other.connect("second")
+	if d := f.delivery(); d.ID != barrier.ID {
+		t.Fatalf("redelivery = %+v", d)
+	} else {
+		f.delivered(d)
+	}
+	f.inbound("after", "alice", "/stop", false)
+	f.ack("after")
+	if d := f.delivery(); d.Text != "Nothing is running." {
+		t.Fatal(d.Text)
+	}
+	f.shutdown()
+	for _, marker := range []struct{ channel, id string }{{"echo", "earlier"}, {"second", "queued-new"}} {
+		inbox, err := os.ReadFile(filepath.Join(f.dir, "channels", marker.channel, "inbox.jsonl"))
+		if err != nil || !bytes.Contains(inbox, []byte(`"processed":"`+marker.id+`"`)) {
+			t.Fatalf("missing processed marker for %s: %s, %v", marker.id, inbox, err)
+		}
+	}
+	if f.calls.Load() != 1 {
+		t.Fatalf("model calls = %d, want only the stopped turn", f.calls.Load())
+	}
+	if got, err := f.cli("sessions"); err != nil || strings.Count(strings.TrimSpace(got), "\n") != 0 {
+		t.Fatalf("a dropped /new started a session: %q %v", got, err)
 	}
 }
 

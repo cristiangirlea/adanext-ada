@@ -19,6 +19,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
 	"github.com/cristiangirlea/adanext-ada/schedule"
+	"github.com/cristiangirlea/adanext-ada/tool"
 	p "github.com/cristiangirlea/harness/contracts/pluginproto"
 )
 
@@ -166,13 +167,38 @@ func (h *Host) receive(ctx context.Context, in *p.Inbound, replay bool) error {
 	case in.Text == "":
 	case in.Text == "/stop":
 		message := "Nothing is running."
+		var dropped []job
 		s.mu.Lock()
 		if q := s.users[user]; q != nil {
 			q.cancel(errStopped)
+			// Messages sent before /stop must not come back as new requests.
+			dropped, q.jobs = q.jobs, nil
 			message = "Stopped."
 		}
 		s.mu.Unlock()
+		for _, j := range dropped {
+			// A failed ledger stops only the channel it belongs to, as a failed turn does.
+			if failed := j.host.ledger.processed(j.in.ID); failed != nil && j.ctx.Err() == nil {
+				j.host.fail(fmt.Errorf("turn: %w", failed))
+			}
+		}
+		switch len(dropped) {
+		case 0:
+		case 1:
+			message += " 1 waiting message was dropped."
+		default:
+			message += fmt.Sprintf(" %d waiting messages were dropped.", len(dropped))
+		}
 		err = h.answer(in, message)
+	case in.Text == "/hold" || in.Text == "/release":
+		// Answered at once, not queued, so a hold also reaches the turn already running.
+		reply, _, holdErr := HoldCommand(s.Store, user, h.Name, in.Chat.ID, in.Text, replay)
+		if holdErr != nil {
+			// A broken hold file must not stop the channel; the person hears it failed, the log says why.
+			s.status(h.Name, fmt.Sprintf("change delegation hold: %v", holdErr))
+			reply = HoldFailedReply
+		}
+		err = h.answer(in, reply)
 	case (strings.EqualFold(in.Text, "approve") || strings.EqualFold(in.Text, "deny")) && h.awaiting(in, user):
 	default:
 		if s.Decision != nil && (strings.EqualFold(in.Text, "keep") || strings.EqualFold(in.Text, "reject")) {
@@ -228,6 +254,14 @@ func (h *Host) turn(ctx context.Context, user string, in *p.Inbound, replay bool
 	ctx = approval.WithSession(memory.WithUser(ctx, user), session.ID)
 	ctx = schedule.WithOrigin(ctx, schedule.Target{Channel: h.Name, Chat: in.Chat.ID})
 	ctx = approval.WithApprover(ctx, &ChannelApprover{host: h, in: in, user: user})
+	ctx = tool.WithProgress(ctx, h.progress(in).report)
+	ctx = tool.WithDelegationHold(ctx, func() (bool, error) {
+		held, err := s.Store.DelegationHeld(user, h.Name, in.Chat.ID)
+		if err != nil {
+			s.status(h.Name, fmt.Sprintf("read delegation hold: %v", err))
+		}
+		return held, err
+	})
 	answer, next, err := s.Loop.Turn(ctx, history, in.Text)
 	if ctx.Err() != nil {
 		return ctx.Err()

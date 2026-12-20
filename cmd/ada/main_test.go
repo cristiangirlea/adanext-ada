@@ -35,6 +35,26 @@ func TestRunChatAndVersion(t *testing.T) {
 	}
 }
 
+func TestChatEscapesAnswerControls(t *testing.T) {
+	answer, err := json.Marshal("line one\n\tindented\x1b[2J\x1b]0;title\x07\u202eend\r\nlast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%s},"finish_reason":"stop"}]}`, answer)
+	}))
+	defer srv.Close()
+	config := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(config, fmt.Appendf(nil, `{"data_dir":%q,"providers":[{"name":"test","kind":"openai","base_url":%q}],"chat_provider":"test"}`, t.TempDir(), srv.URL), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	want := "line one\n\tindented\\x1b[2J\\x1b]0;title\\a\\u202eend\nlast\n"
+	if err := run(t.Context(), []string{"chat", "-config", config}, strings.NewReader("hi\n"), &out, &diagnostics); err != nil || out.String() != want {
+		t.Fatalf("chat = %q, %v; want %q", out.String(), err, want)
+	}
+}
+
 func TestRunContinuesAfterTurnError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Messages []struct{ Content string } }
