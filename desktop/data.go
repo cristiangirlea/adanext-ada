@@ -1,0 +1,196 @@
+package desktop
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/internal/terminal"
+	"github.com/cristiangirlea/adanext-ada/learn"
+	"github.com/cristiangirlea/adanext-ada/memory"
+	"github.com/cristiangirlea/adanext-ada/schedule"
+)
+
+const recent = 50
+
+// Data reads the owner's records. Text is ready to show: control and invisible characters are escaped.
+type Data struct {
+	Owner   string
+	DataDir string
+	Memory  *memory.Store
+	Learn   learn.Store
+}
+
+type pairingsView struct {
+	Paired  []pairedSender  `json:"paired"`
+	Waiting []waitingSender `json:"waiting"`
+}
+type pairedSender struct {
+	Channel string `json:"channel"`
+	Sender  string `json:"sender"`
+	User    string `json:"user"`
+}
+type waitingSender struct {
+	Channel string    `json:"channel"`
+	Sender  string    `json:"sender"`
+	Name    string    `json:"name"`
+	Expires time.Time `json:"expires"`
+}
+type jobsView struct {
+	Jobs []jobView `json:"jobs"`
+	Runs []runView `json:"runs"`
+}
+type jobView struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Kind    string    `json:"kind"`
+	Spec    string    `json:"spec"`
+	Runs    string    `json:"runs"` // the prompt, or the program and its arguments
+	Target  string    `json:"target"`
+	Enabled bool      `json:"enabled"`
+	LastRun time.Time `json:"last_run,omitzero"`
+}
+type runView struct {
+	Job       string    `json:"job"`
+	Started   time.Time `json:"started"`
+	Finished  time.Time `json:"finished"`
+	Status    string    `json:"status"`
+	Output    string    `json:"output"`
+	Delivered bool      `json:"delivered"`
+}
+type factView struct {
+	ID     string    `json:"id"`
+	Text   string    `json:"text"`
+	Source string    `json:"source"`
+	Added  time.Time `json:"added"`
+}
+type proposalView struct {
+	ID      string    `json:"id"`
+	Kind    string    `json:"kind"`
+	Text    string    `json:"text"`
+	Detail  string    `json:"detail,omitempty"` // a skill's full instructions
+	Verdict string    `json:"verdict,omitempty"`
+	Repo    string    `json:"repo,omitempty"`
+	Outside bool      `json:"outside"`
+	Created time.Time `json:"created"`
+}
+type approvalView struct {
+	ID       string    `json:"id"`
+	Session  string    `json:"session"`
+	Tool     string    `json:"tool"`
+	Effect   string    `json:"effect"`
+	Summary  string    `json:"summary"`
+	Approved bool      `json:"approved"`
+	Reason   string    `json:"reason"`
+	By       string    `json:"by"`
+	At       time.Time `json:"at"`
+}
+
+func (d Data) reads() map[string]func() (any, error) {
+	return map[string]func() (any, error){
+		"pairings": d.pairings, "jobs": d.jobs, "facts": d.facts, "proposals": d.proposals, "approvals": d.approvals,
+	}
+}
+
+func (d Data) pairings() (any, error) {
+	links, waiting, err := d.Memory.Pairings()
+	if err != nil {
+		return nil, err
+	}
+	view := pairingsView{Paired: []pairedSender{}, Waiting: []waitingSender{}}
+	for _, l := range links {
+		view.Paired = append(view.Paired, pairedSender{terminal.Field(l.Channel), terminal.Field(l.Sender), terminal.Field(l.User)})
+	}
+	for _, p := range waiting {
+		view.Waiting = append(view.Waiting, waitingSender{terminal.Field(p.Channel), terminal.Field(p.Sender), terminal.Field(p.Name), p.Expires})
+	}
+	return view, nil
+}
+
+func (d Data) jobs() (any, error) {
+	store := schedule.Store{Memory: d.Memory}
+	jobs, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	runs, err := store.Runs(recent)
+	if err != nil {
+		return nil, err
+	}
+	view := jobsView{Jobs: []jobView{}, Runs: []runView{}}
+	for _, j := range jobs {
+		what := terminal.Text(j.Prompt)
+		if j.Kind == "script" {
+			what = quoteArgs(j.Argv)
+		}
+		view.Jobs = append(view.Jobs, jobView{terminal.Field(j.ID), terminal.Field(j.Name), terminal.Field(j.Kind), terminal.Field(j.Spec), what, terminal.Field(j.Target.String()), j.Enabled, j.LastRun})
+	}
+	for _, r := range runs {
+		view.Runs = append(view.Runs, runView{terminal.Field(r.Job), r.Started, r.Finished, terminal.Field(r.Status), terminal.Text(r.Output), r.Delivered})
+	}
+	return view, nil
+}
+
+func (d Data) facts() (any, error) {
+	facts, err := d.Memory.ReadFacts(d.Owner)
+	if err != nil {
+		return nil, err
+	}
+	view := []factView{}
+	for _, f := range facts {
+		view = append(view, factView{terminal.Field(f.ID), terminal.Field(f.Text), terminal.Field(f.Source), f.Added})
+	}
+	return view, nil
+}
+
+func (d Data) proposals() (any, error) {
+	items, err := d.Learn.Pending(d.Owner)
+	if err != nil {
+		return nil, err
+	}
+	view := []proposalView{}
+	for _, p := range items {
+		item := proposalView{ID: terminal.Field(p.ID), Kind: terminal.Field(p.Kind), Text: terminal.Text(p.Text), Repo: terminal.Field(p.Repo), Outside: p.Outside, Created: p.Created}
+		if p.Skill != nil {
+			item.Detail = terminal.Text(p.Skill.Body)
+		}
+		if p.Measure != nil {
+			item.Verdict = terminal.Text(p.Measure.Verdict + ": " + p.Measure.Reason)
+		}
+		view = append(view, item)
+	}
+	return view, nil
+}
+
+func (d Data) approvals() (any, error) {
+	sessions, err := d.Memory.List(d.Owner, 0)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		ids = append(ids, s.ID)
+	}
+	records, err := approval.Log(d.DataDir).Latest(d.Owner, ids, recent)
+	if err != nil {
+		return nil, err
+	}
+	view := []approvalView{}
+	for _, r := range records {
+		view = append(view, approvalView{
+			terminal.Field(r.Request.ID), terminal.Field(r.Request.Session), terminal.Field(r.Request.Tool), terminal.Field(r.Request.Effect),
+			terminal.Text(r.Request.Summary), r.Decision.Approved, terminal.Field(r.Decision.Reason), terminal.Field(r.Decision.By), r.Decision.At,
+		})
+	}
+	return view, nil
+}
+
+// quoteArgs shows where each argument starts and ends.
+func quoteArgs(argv []string) string {
+	quoted := make([]string, len(argv))
+	for i, arg := range argv {
+		quoted[i] = strconv.Quote(arg)
+	}
+	return strings.Join(quoted, " ")
+}

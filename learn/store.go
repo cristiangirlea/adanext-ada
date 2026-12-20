@@ -304,6 +304,28 @@ func (s Store) List(user string, all bool) ([]Proposal, error) {
 	return result, err
 }
 
+// Pending reads the waiting proposals without finishing an interrupted decision or measurement.
+func (s Store) Pending(user string) ([]Proposal, error) {
+	name, err := memory.UserFilename(user)
+	if err != nil {
+		return nil, err
+	}
+	var pending []Proposal
+	err = s.Memory.WithLearningFiles(func(root *os.Root) error {
+		st, err := load(root, name)
+		if err != nil {
+			return fmt.Errorf("read learning file: %w", err)
+		}
+		for _, p := range st.Proposals {
+			if p.Status == "pending" {
+				pending = append(pending, p)
+			}
+		}
+		return nil
+	})
+	return pending, err
+}
+
 func (s Store) Decide(user, id, action string, outside bool, now time.Time) (Proposal, error) {
 	p, _, err := s.DecideWithNote(user, id, action, outside, now)
 	return p, err
