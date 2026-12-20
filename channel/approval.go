@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/internal/terminal"
 	p "github.com/cristiangirlea/harness/contracts/pluginproto"
 )
 
@@ -48,9 +49,11 @@ func (a *ChannelApprover) Ask(ctx context.Context, r approval.Request) (approval
 	}
 	return d, nil
 }
+
+// promptText shows hidden characters as escapes, so a request reads the same as what would run.
 func promptText(text string) string {
 	const marker = " [truncated]"
-	text = cleanText(text)
+	text = terminal.Text(text)
 	if len(text) > p.MaxEventText {
 		return prefixBytes(text, p.MaxEventText-len(marker)) + marker
 	}
