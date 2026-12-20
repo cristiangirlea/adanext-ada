@@ -672,6 +672,34 @@ func TestKnowledgeBackoffBeyondCapIsDue(t *testing.T) {
 	}
 }
 
+// backoffReportedOnce watches several sweeps of one back-off.
+func (c *learningChat) backoffReportedOnce(t *testing.T, lines logLines) {
+	t.Helper()
+	lines.wait(t, "next knowledge review attempt")
+	done := time.After(5 * c.settings.Learning.ProposeEvery)
+	for {
+		select {
+		case line := <-lines:
+			if strings.Contains(line, "next knowledge review attempt") {
+				t.Fatalf("repeated diagnostic: %s", line)
+			}
+		case <-done:
+			return
+		}
+	}
+}
+
+func TestKnowledgeSweepFailureReportsBackoffOnce(t *testing.T) {
+	k, c := newKnowledgeServe(t)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "fail")
+	lines := make(logLines, 32)
+	c.startLearning(lines)
+	c.backoffReportedOnce(t, lines)
+	if _, err := os.Stat(k.stamp); err != nil {
+		t.Fatal("expected the sweep to start hrn", err)
+	}
+}
+
 func TestKnowledgeManualRetryDuringSweepBackoff(t *testing.T) {
 	k, c := newKnowledgeServe(t)
 	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "fail")
@@ -686,7 +714,7 @@ func TestKnowledgeManualRetryDuringSweepBackoff(t *testing.T) {
 	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	lines := make(logLines, 32)
 	c.startLearning(lines)
-	lines.wait(t, "next knowledge review attempt")
+	c.backoffReportedOnce(t, lines)
 	if _, err := os.Stat(k.stamp); !os.IsNotExist(err) {
 		t.Fatal("sweep started hrn during back-off", err)
 	}

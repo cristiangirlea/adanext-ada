@@ -126,6 +126,7 @@ Ada names the retired run in diagnostics and marks it reviewed.
 An hrn timeout, command error, invalid report or refused draft delays the
 owner's next scheduled knowledge review. Ada saves the failure count and next
 attempt time in the owner's learning file and prints that time in diagnostics.
+`ada serve` prints each new time once, not at every sweep.
 The delay starts at two hours and doubles with each consecutive failure, up
 to 168 hours. If the saved time is more than 168 hours away, the serve sweep
 treats the review as due. The owner can run `ada learn propose` to retry
