@@ -82,7 +82,7 @@ func newLearningChat(t *testing.T, groups bool) *learningChat {
 
 func (c *learningChat) startLearning(diagnostics io.Writer) {
 	c.t.Helper()
-	s := newServeService(c.settings, c.app, diagnostics)
+	s := newServeService(c.settings, c.app, io.MultiWriter(diagnostics, &c.log))
 	ready := make(chan struct{}, 1)
 	status := s.Status
 	s.Status = func(line string) {
