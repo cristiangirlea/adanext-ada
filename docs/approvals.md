@@ -65,7 +65,7 @@ run nor asked about until `/release`.
 
 Only the surface asking the user supplies a decision. Chat history, model
 messages, pages, email and tool output cannot grant approval. [Channel plugins](channels.md) present buttons bound to the original sender, chat and delivery.
-The desktop will ask on its own surface.
+The [desktop pages](desktop.md) show past decisions and cannot approve anything.
 
 ## History
 
