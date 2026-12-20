@@ -130,7 +130,7 @@ func (s *Store) Pair(code, owner string) (Pairing, error) {
 		var ok bool
 		p, ok = codes[code]
 		if !ok || p.Used || p.Channel == "cli" || !validOrigin(p.Channel, p.Chat, p.Sender) {
-			return fmt.Errorf("unknown or expired pairing code")
+			return Refusal("unknown or expired pairing code")
 		}
 		p.Used = true
 		codes[code] = p

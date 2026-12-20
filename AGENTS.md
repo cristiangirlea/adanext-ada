@@ -22,7 +22,7 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | `channel/` | Channel plugin supervision, conversation delivery, approvals and journals. |
 | `schedule/` | Scheduled jobs. |
 | `learn/` | Learning proposals and decisions: profile facts, project knowledge, coding skills. |
-| `desktop/` | The browser pages `ada serve` can show: sign-in, read-only records. |
+| `desktop/` | The browser pages `ada serve` can show: sign-in, records and the changes the owner makes there. |
 | `hrnexec/` | Runs hrn: delegated tasks, knowledge and skill evaluations. |
 | `internal/` | Process trees for plugins, terminal output, strict JSON objects. |
 | `docs/` | One page per area; README links them. |

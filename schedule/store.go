@@ -146,7 +146,7 @@ func (s Store) Add(j Job, now time.Time) (Job, error) {
 	return j, err
 }
 
-var errUnknownJob = errors.New("unknown schedule job")
+var errUnknownJob error = memory.Refusal("unknown schedule job")
 
 func (s Store) update(id string, change func(*Job) (save, remove bool, err error)) error {
 	return s.Memory.WithScheduleFiles(func(root *os.Root) error {

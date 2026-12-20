@@ -288,7 +288,7 @@ func (tx *transaction) find(id string) (*Proposal, error) {
 			return &tx.Proposals[i], nil
 		}
 	}
-	return nil, fmt.Errorf("unknown proposal ID %q", id)
+	return nil, memory.Refusef("unknown proposal ID %q", id)
 }
 
 func (s Store) List(user string, all bool) ([]Proposal, error) {
@@ -342,7 +342,7 @@ func (s Store) DecideWithNote(user, id, action string, outside bool, now time.Ti
 		switch action {
 		case "keep":
 			if p.Status == "pending" && p.Outside && !outside {
-				return fmt.Errorf("outside evidence requires -outside to keep this proposal")
+				return memory.Refusal("outside evidence requires -outside to keep this proposal")
 			}
 		case "reject", "rollback", "restore", "confirm":
 		default:
@@ -379,7 +379,7 @@ var transitions = map[string]transition{
 func (tx *transaction) change(p *Proposal, action string, now time.Time) error {
 	step := transitions[action]
 	if !slices.Contains(step.from, p.Status) {
-		return fmt.Errorf("cannot %s a %s proposal", action, p.Status)
+		return memory.Refusef("cannot %s a %s proposal", action, p.Status)
 	}
 	if p.Kind == "skill" {
 		now = p.skillDecisionTime(now)
@@ -394,7 +394,7 @@ func (tx *transaction) change(p *Proposal, action string, now time.Time) error {
 	if p.Kind == "knowledge" {
 		switch action {
 		case "keep":
-			return fmt.Errorf("read and sign the draft, run hrn knowledge import and hrn knowledge admit, then ada learn keep %s -version VERSION_ID", p.ID)
+			return memory.Refusef("read and sign the draft, run hrn knowledge import and hrn knowledge admit, then ada learn keep %s -version VERSION_ID", p.ID)
 		case "reject":
 			op := intent{ID: p.ID, Action: action, At: now}
 			if err := memory.WriteJSON(tx.root, tx.journal(), op); err != nil {
@@ -405,7 +405,7 @@ func (tx *transaction) change(p *Proposal, action string, now time.Time) error {
 			p.Status, p.Decided = step.to, now
 			return tx.save()
 		default:
-			return fmt.Errorf("cannot %s project knowledge", action)
+			return memory.Refusef("cannot %s project knowledge", action)
 		}
 	}
 	switch action {

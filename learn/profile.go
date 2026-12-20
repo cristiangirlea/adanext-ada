@@ -77,7 +77,8 @@ func (tx *transaction) recover() error {
 	}
 	p, err := tx.find(op.ID)
 	if err != nil {
-		return err
+		// A damaged journal is a fault, not the caller's unknown ID, so the refusal type is dropped.
+		return fmt.Errorf("learning intent: %v", err)
 	}
 	if op.DecisionInbound != "" && (!memory.ValidIdentity(op.DecisionInbound) || op.Action != "keep" || p.Offer == nil || !op.At.Before(p.Offer.Expires)) {
 		return fmt.Errorf("learning intent conflicts with offer")
