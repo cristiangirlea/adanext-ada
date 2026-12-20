@@ -29,6 +29,8 @@ const (
 	sessionLife    = 12 * time.Hour
 	maxSessions    = 32
 	maxRequestBody = 4096
+	maxActionBody  = 64 << 10
+	writeTimeout   = 30 * time.Second
 )
 
 //go:embed web
@@ -91,7 +93,7 @@ func (s *Server) Start() (stop func(), err error) {
 	}
 	server := &http.Server{
 		Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+		WriteTimeout: writeTimeout, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
 	done := make(chan struct{})
 	go func() {
@@ -150,6 +152,9 @@ func (s *Server) handler() http.Handler {
 			}
 			reply(w, value)
 		})
+	}
+	for path, change := range s.data.actions() {
+		api.HandleFunc("POST /api/"+path, s.act(path, change))
 	}
 	api.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]string{"owner": s.data.Owner}) })
 	api.HandleFunc("POST /api/sign-out", s.signOut)

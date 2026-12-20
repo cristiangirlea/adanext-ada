@@ -160,7 +160,7 @@ func (s *Store) removeFact(user, id, source string) error {
 		if source != "" {
 			return nil
 		}
-		return fmt.Errorf("unknown fact id %q", id)
+		return Refusef("unknown fact id %q", id)
 	}
 	if source != "" && p.Facts[i].Source != source {
 		return fmt.Errorf("fact source does not match proposal")

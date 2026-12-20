@@ -108,9 +108,9 @@ example llama.cpp's `llama-server`) needs no key and no billing.
    ```
 
 `ada serve` runs the channel plugins, scheduled jobs and the learning-proposal sweep. It can
-also show Ada's records [in your browser](docs/desktop.md), which is off by default. Only one
-`ada chat` or `ada serve` can use a data directory at a time. Run `ada` alone for the full
-command list.
+also let you see and change Ada's records [in your browser](docs/desktop.md), which is off by
+default. Only one `ada chat` or `ada serve` can use a data directory at a time. Run `ada` alone
+for the full command list.
 
 ## A real run
 

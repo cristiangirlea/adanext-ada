@@ -27,6 +27,7 @@ type pairingsView struct {
 	Waiting []waitingSender `json:"waiting"`
 }
 type pairedSender struct {
+	ID      string `json:"id"`
 	Channel string `json:"channel"`
 	Sender  string `json:"sender"`
 	User    string `json:"user"`
@@ -100,7 +101,7 @@ func (d Data) pairings() (any, error) {
 	}
 	view := pairingsView{Paired: []pairedSender{}, Waiting: []waitingSender{}}
 	for _, l := range links {
-		view.Paired = append(view.Paired, pairedSender{terminal.Field(l.Channel), terminal.Field(l.Sender), terminal.Field(l.User)})
+		view.Paired = append(view.Paired, pairedSender{linkID(l), terminal.Field(l.Channel), terminal.Field(l.Sender), terminal.Field(l.User)})
 	}
 	for _, p := range waiting {
 		view.Waiting = append(view.Waiting, waitingSender{terminal.Field(p.Channel), terminal.Field(p.Sender), terminal.Field(p.Name), p.Expires})

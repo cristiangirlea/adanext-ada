@@ -42,6 +42,75 @@ async function call(path, body) {
   return data;
 }
 
+const result = document.getElementById("result");
+let current = ""; // the page shown, so a late answer knows whether it belongs to it
+let running = 0;
+let outdated = false;
+
+// change sends one action. The answer goes above the page, and the page is loaded again once nothing is running.
+async function change(path, body, controls) {
+  const from = current;
+  if (!running++) result.replaceChildren();
+  for (const control of controls) control.disabled = true;
+  let line, sent = true, done = false;
+  try {
+    line = el("p", "done", (await call(path, body)).done);
+    done = true;
+  } catch (error) {
+    if (error.status === 401) {
+      running--;
+      return showSignIn("You are not signed in.");
+    }
+    sent = error.status !== 0;
+    line = el("p", "note", error.message);
+  }
+  running--;
+  if (from !== current) line.prepend(pages[from][0] + ": ");
+  if (current) result.append(line);
+  if (from === current) {
+    if (sent) outdated = true;
+    else for (const control of controls) control.disabled = false;
+  }
+  if (done && controls[0].form) controls[0].form.reset();
+  if (!running && outdated) await show(true);
+}
+
+function button(label, path, body, ...others) {
+  const node = el("button", "", label);
+  node.type = "button";
+  node.addEventListener("click", () => change(path, body, [node, ...others]));
+  return node;
+}
+
+// risky asks once more in place, since these cannot be undone here.
+function risky(label, path, body) {
+  const node = el("button", "", label);
+  node.type = "button";
+  node.addEventListener("click", () => {
+    const no = el("button", "", "Cancel");
+    no.type = "button";
+    const sure = button("Yes, " + label.toLowerCase(), path, body, no);
+    sure.className = "risky";
+    const ask = el("span", "", sure, " ", no);
+    no.addEventListener("click", () => { ask.replaceWith(node); node.focus(); });
+    node.replaceWith(ask);
+    no.focus();
+  });
+  return node;
+}
+const buttons = (...nodes) => el("div", "actions", ...nodes);
+
+function form(label, send, path, field, options = {}) {
+  const input = Object.assign(el("input"), { name: field, required: true, autocomplete: "off", ...options });
+  const submit = el("button", "", send);
+  const node = el("form", "", el("label", "", label, " ", input), submit);
+  node.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!submit.disabled) change(path, { [field]: input.value }, [submit]);
+  });
+  return node;
+}
+
 const pages = {
   people: ["People", async () => {
     const { paired, waiting } = await call("pairings");
@@ -51,9 +120,13 @@ const pages = {
         el("div", "title", p.name || p.sender),
         meta(p.channel, p.sender, "until " + when(p.expires)),
       ], "Nobody is waiting."),
-      ...(waiting.length ? [el("p", "meta", "To let someone in, ask them for their code and run: ada pair CODE")] : []),
+      el("p", "meta", "To let someone in, ask them for the code Ada sent them."),
+      form("Pairing code", "Pair", "pair", "code", { size: 8 }),
       el("h3", "", "Can talk to Ada"),
-      list(paired, (p) => [el("div", "title", p.sender), meta(p.channel, "as " + p.user)], "No chat account is paired yet."),
+      list(paired, (p) => [
+        el("div", "title", p.sender), meta(p.channel, "as " + p.user),
+        buttons(risky("Remove access", "unpair", { id: p.id })),
+      ], "No chat account is paired yet."),
     ];
   }],
   jobs: ["Jobs", async () => {
@@ -64,6 +137,7 @@ const pages = {
         el("div", "title", j.name || j.id),
         el("div", "body", j.runs),
         meta(j.enabled ? "on" : "off", j.kind, j.spec, "delivery: " + j.target, j.last_run ? "last run " + when(j.last_run) : "not run yet"),
+        buttons(button(j.enabled ? "Turn off" : "Turn on", "jobs/enable", { id: j.id, enabled: !j.enabled }), risky("Remove", "jobs/remove", { id: j.id })),
       ], "No scheduled jobs."),
       el("h3", "", "Last runs"),
       list(runs, (r) => [
@@ -74,7 +148,11 @@ const pages = {
     ];
   }],
   facts: ["Facts", async () => [
-    list(await call("facts"), (f) => [el("div", "title", f.text), meta(f.source, when(f.added))], "Ada has no facts about you yet."),
+    list(await call("facts"), (f) => [
+      el("div", "title", f.text), meta(f.source, when(f.added)),
+      buttons(risky("Forget", "facts/remove", { id: f.id })),
+    ], "Ada has no facts about you yet."),
+    form("New fact", "Add", "facts/add", "text", { size: 40 }),
   ]],
   proposals: ["Proposals", async () => [
     list(await call("proposals"), (p) => [
@@ -83,6 +161,11 @@ const pages = {
       ...(p.detail ? [el("pre", "body", p.detail)] : []),
       meta(p.id, p.repo, p.verdict && "measured " + p.verdict, when(p.created)),
       ...(p.outside ? [el("p", "note", "This is based on content that did not come from you.")] : []),
+      buttons(
+        ...(p.kind === "knowledge" ? [] : [button(p.outside ? "Keep anyway" : "Keep", "proposals/keep", { id: p.id, outside: p.outside })]),
+        risky("Reject", "proposals/reject", { id: p.id }),
+      ),
+      ...(p.kind === "knowledge" ? [meta("To keep project knowledge, see ada learn keep.")] : []),
     ], "Nothing is waiting for your decision."),
   ]],
   approvals: ["Approvals", async () => [
@@ -97,14 +180,20 @@ const pages = {
 let shown = 0;
 function showSignIn(message) {
   shown++; // a slow answer must not bring the records back
+  current = "";
   nav.hidden = signOut.hidden = true;
+  result.replaceChildren();
   page.replaceChildren(el("h2", "", "Sign in"), el("p", "", message), el("p", "", "On this computer, run ", el("code", "", "ada desktop"), " and open the link it prints."));
 }
 
-async function show() {
+// show loads the page the address names. again keeps what is typed and answered on it.
+async function show(again = false) {
   const turn = ++shown;
+  outdated = false;
+  if (!again && !running) result.replaceChildren();
   const name = Object.hasOwn(pages, location.hash.slice(2)) ? location.hash.slice(2) : "people";
   const [title, load] = pages[name];
+  current = name;
   for (const link of nav.children) {
     if (link.hash === "#/" + name) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -121,7 +210,14 @@ async function show() {
   if (turn !== shown) return;
   nav.hidden = signOut.hidden = false;
   document.title = title + " · Ada";
+  const typed = again ? [...page.querySelectorAll("input")].map((input) => [input.name, input.value]) : [];
+  const focused = again && page.contains(document.activeElement) ? document.activeElement.name : undefined;
   page.replaceChildren(el("h2", "", title), ...content);
+  for (const [name, value] of typed) {
+    const input = page.querySelector(`input[name="${name}"]`);
+    if (input) input.value = value;
+  }
+  if (focused !== undefined) (focused && page.querySelector(`input[name="${focused}"]`) || result).focus();
 }
 
 async function start() {
@@ -140,7 +236,7 @@ async function start() {
     localStorage.removeItem(tokenKey);
     showSignIn("You are signed out.");
   });
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", () => route());
   await route();
 }
 
