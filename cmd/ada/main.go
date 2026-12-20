@@ -19,6 +19,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/config"
+	"github.com/cristiangirlea/adanext-ada/desktop"
 	"github.com/cristiangirlea/adanext-ada/internal/terminal"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/schedule"
@@ -219,7 +220,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		_, err := fmt.Fprintln(out, "ada", ada.Version())
 		return err
 	}
-	const usage = "usage: ada chat | serve | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | version"
+	const usage = "usage: ada chat | serve | desktop | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | version"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -236,7 +237,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		flags.IntVar(&n, "n", 20, "maximum number of sessions")
 	case "approvals":
 		flags.IntVar(&n, "n", 20, "maximum number of approvals")
-	case "profile", "search", "serve", "channels", "pair", "unpair", "schedule", "learn":
+	case "profile", "search", "serve", "desktop", "channels", "pair", "unpair", "schedule", "learn":
 	default:
 		return errors.New(usage)
 	}
@@ -273,6 +274,17 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			}
 		}
 		return nil
+	}
+	if args[0] == "desktop" {
+		if flags.NArg() != 0 {
+			return fmt.Errorf("usage: ada desktop [-config FILE]")
+		}
+		address, err := desktop.Link(ctx, settings.DataDir)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, address)
+		return err
 	}
 	if args[0] != "chat" && args[0] != "serve" {
 		store, err := memory.NewStore(settings.DataDir)
@@ -312,6 +324,22 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		ctx, stop := serveContext(ctx, signal.Notify)
 		defer stop()
 		service := newServeService(settings, conversation, diagnostics)
+		if settings.Desktop.Enabled {
+			desk, err := service.NewDesk()
+			if err != nil {
+				return err
+			}
+			data := desktop.Data{Owner: settings.Owner, DataDir: settings.DataDir, Memory: store, Learn: service.LearningStore(), Desk: desk}
+			server, err := desktop.New(settings.Desktop, settings.DataDir, data, service.Status)
+			if err != nil {
+				return err
+			}
+			stopDesktop, err := server.Start()
+			if err != nil {
+				return err
+			}
+			defer stopDesktop()
+		}
 		return service.Serve(ctx, settings.DataDir, settings.Channels)
 	}
 	owner := settings.Owner

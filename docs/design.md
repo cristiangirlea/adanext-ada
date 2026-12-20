@@ -76,8 +76,9 @@ Provider redirects are refused so the request stays on the configured endpoint.
   its answer, each cleaned like the progress lines below and up to 500 bytes,
   then `Tell me if you want me to try again.` The model's error result keeps
   the full status, errors, run ID and final text, so the next turn knows them.
-  Delegation can be put on hold: `/hold` in `ada chat` or a [channel](channels.md)
-  holds it for that chat until `/release`, across new sessions and restarts.
+  Delegation can be put on hold: `/hold` in `ada chat`, a [channel](channels.md)
+  or the [desktop](desktop.md) holds it there until `/release`, across new sessions
+  and restarts. Each has its own hold.
   While it is held, a `delegate_to_hrn` call neither runs nor asks for
   approval, in readonly and auto mode alike; the model gets an error result
   saying delegation is on hold, and the turn goes on with its other tools. A

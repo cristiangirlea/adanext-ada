@@ -59,7 +59,9 @@ A new fact proposal can appear in the session's most recent chat if the plugin
 identified that chat as private when Ada recorded its origin. The channel
 must have groups disabled, and the sender must still be linked to the
 proposal's user. Group chats, chats of unknown type and older origins
-without a privacy record leave the proposal available for CLI review.
+without a privacy record leave the proposal available for CLI review. So does a
+session last used in the terminal or on the desktop, where the proposal waits on
+the [Proposals page](desktop.md).
 
 If the channel is reconnecting, Ada records the offer in its outbox. Before
 sending it, Ada checks the recorded chat, channel settings, sender link,

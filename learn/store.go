@@ -288,7 +288,7 @@ func (tx *transaction) find(id string) (*Proposal, error) {
 			return &tx.Proposals[i], nil
 		}
 	}
-	return nil, fmt.Errorf("unknown proposal ID %q", id)
+	return nil, memory.Refusef("unknown proposal ID %q", id)
 }
 
 func (s Store) List(user string, all bool) ([]Proposal, error) {
@@ -302,6 +302,28 @@ func (s Store) List(user string, all bool) ([]Proposal, error) {
 		return nil
 	})
 	return result, err
+}
+
+// Pending reads the waiting proposals without finishing an interrupted decision or measurement.
+func (s Store) Pending(user string) ([]Proposal, error) {
+	name, err := memory.UserFilename(user)
+	if err != nil {
+		return nil, err
+	}
+	var pending []Proposal
+	err = s.Memory.WithLearningFiles(func(root *os.Root) error {
+		st, err := load(root, name)
+		if err != nil {
+			return fmt.Errorf("read learning file: %w", err)
+		}
+		for _, p := range st.Proposals {
+			if p.Status == "pending" {
+				pending = append(pending, p)
+			}
+		}
+		return nil
+	})
+	return pending, err
 }
 
 func (s Store) Decide(user, id, action string, outside bool, now time.Time) (Proposal, error) {
@@ -320,7 +342,7 @@ func (s Store) DecideWithNote(user, id, action string, outside bool, now time.Ti
 		switch action {
 		case "keep":
 			if p.Status == "pending" && p.Outside && !outside {
-				return fmt.Errorf("outside evidence requires -outside to keep this proposal")
+				return memory.Refusal("outside evidence requires -outside to keep this proposal")
 			}
 		case "reject", "rollback", "restore", "confirm":
 		default:
@@ -357,7 +379,7 @@ var transitions = map[string]transition{
 func (tx *transaction) change(p *Proposal, action string, now time.Time) error {
 	step := transitions[action]
 	if !slices.Contains(step.from, p.Status) {
-		return fmt.Errorf("cannot %s a %s proposal", action, p.Status)
+		return memory.Refusef("cannot %s a %s proposal", action, p.Status)
 	}
 	if p.Kind == "skill" {
 		now = p.skillDecisionTime(now)
@@ -372,7 +394,7 @@ func (tx *transaction) change(p *Proposal, action string, now time.Time) error {
 	if p.Kind == "knowledge" {
 		switch action {
 		case "keep":
-			return fmt.Errorf("read and sign the draft, run hrn knowledge import and hrn knowledge admit, then ada learn keep %s -version VERSION_ID", p.ID)
+			return memory.Refusef("read and sign the draft, run hrn knowledge import and hrn knowledge admit, then ada learn keep %s -version VERSION_ID", p.ID)
 		case "reject":
 			op := intent{ID: p.ID, Action: action, At: now}
 			if err := memory.WriteJSON(tx.root, tx.journal(), op); err != nil {
@@ -383,7 +405,7 @@ func (tx *transaction) change(p *Proposal, action string, now time.Time) error {
 			p.Status, p.Decided = step.to, now
 			return tx.save()
 		default:
-			return fmt.Errorf("cannot %s project knowledge", action)
+			return memory.Refusef("cannot %s project knowledge", action)
 		}
 	}
 	switch action {

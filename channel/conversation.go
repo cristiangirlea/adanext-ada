@@ -40,8 +40,10 @@ type Service struct {
 	WithoutEnv   []string
 	Status       func(string)
 	mu           sync.Mutex
-	users        map[string]*queue
+	users        map[string]*queue // nil unless serving
 	workers      sync.WaitGroup
+	desk         *Desk
+	serving      context.Context
 }
 
 func (s *Service) status(name, message string) {
@@ -50,42 +52,49 @@ func (s *Service) status(name, message string) {
 	}
 }
 
+// job is one message waiting for its turn, whichever surface it came from.
 type job struct {
-	ctx    context.Context
-	host   *Host
-	in     *p.Inbound
-	replay bool
+	ctx  context.Context
+	run  func(context.Context) error
+	done func() error // after an answer or an explicit /stop
+	fail func(error)
 }
 type queue struct {
 	jobs   []job
 	cancel context.CancelCauseFunc
 }
 
+const turnFailed = "Ada could not complete this turn."
+
 var errStopped = errors.New("stopped by user")
 
-func (s *Service) enqueue(ctx context.Context, user string, j job) {
+// enqueue reports false when the service is not serving; a chat message then stays in its ledger for replay.
+func (s *Service) enqueue(user string, j job) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j.ctx = ctx
+	if s.users == nil || j.ctx.Err() != nil {
+		return false
+	}
 	if q := s.users[user]; q != nil {
 		q.jobs = append(q.jobs, j)
-		return
+		return true
 	}
-	turn, cancel := context.WithCancelCause(ctx)
+	turn, cancel := context.WithCancelCause(j.ctx)
 	q := &queue{cancel: cancel}
 	s.users[user] = q
 	s.workers.Go(func() {
 		for {
-			err := j.host.turn(turn, user, j.in, j.replay)
+			err := j.run(turn)
 			// An explicit /stop completes this turn. Service shutdown leaves it for replay.
 			stopped := errors.Is(err, context.Canceled) && context.Cause(turn) == errStopped
 			cancel(nil)
 			if err == nil || stopped {
-				err = j.host.ledger.processed(j.in.ID)
+				err = j.done()
 			}
 			if err != nil && j.ctx.Err() == nil {
-				j.host.fail(fmt.Errorf("turn: %w", err))
+				j.fail(fmt.Errorf("turn: %w", err))
 			}
+			s.desk.changed(user)
 			s.mu.Lock()
 			if len(q.jobs) == 0 {
 				delete(s.users, user)
@@ -100,6 +109,35 @@ func (s *Service) enqueue(ctx context.Context, user string, j job) {
 			s.mu.Unlock()
 		}
 	})
+	return true
+}
+
+// stop ends the user's running turn and drops what waits behind it, on every surface.
+func (s *Service) stop(user string) string {
+	message := "Nothing is running."
+	var dropped []job
+	s.mu.Lock()
+	if q := s.users[user]; q != nil {
+		q.cancel(errStopped)
+		// Messages sent before /stop must not come back as new requests.
+		dropped, q.jobs = q.jobs, nil
+		message = "Stopped."
+	}
+	s.mu.Unlock()
+	for _, j := range dropped {
+		// A failed ledger stops only the channel it belongs to, as a failed turn does.
+		if failed := j.done(); failed != nil && j.ctx.Err() == nil {
+			j.fail(fmt.Errorf("turn: %w", failed))
+		}
+	}
+	switch len(dropped) {
+	case 0:
+	case 1:
+		message += " 1 waiting message was dropped."
+	default:
+		message += fmt.Sprintf(" %d waiting messages were dropped.", len(dropped))
+	}
+	return message
 }
 func cleanText(text string) string {
 	return strings.Map(func(r rune) rune {
@@ -160,30 +198,7 @@ func (h *Host) receive(ctx context.Context, in *p.Inbound, replay bool) error {
 		err = h.action(in, user, replay)
 	case in.Text == "":
 	case in.Text == "/stop":
-		message := "Nothing is running."
-		var dropped []job
-		s.mu.Lock()
-		if q := s.users[user]; q != nil {
-			q.cancel(errStopped)
-			// Messages sent before /stop must not come back as new requests.
-			dropped, q.jobs = q.jobs, nil
-			message = "Stopped."
-		}
-		s.mu.Unlock()
-		for _, j := range dropped {
-			// A failed ledger stops only the channel it belongs to, as a failed turn does.
-			if failed := j.host.ledger.processed(j.in.ID); failed != nil && j.ctx.Err() == nil {
-				j.host.fail(fmt.Errorf("turn: %w", failed))
-			}
-		}
-		switch len(dropped) {
-		case 0:
-		case 1:
-			message += " 1 waiting message was dropped."
-		default:
-			message += fmt.Sprintf(" %d waiting messages were dropped.", len(dropped))
-		}
-		err = h.answer(in, message)
+		err = h.answer(in, s.stop(user))
 	case in.Text == "/hold" || in.Text == "/release":
 		// Answered at once, not queued, so a hold also reaches the turn already running.
 		reply, _, holdErr := HoldCommand(s.Store, user, h.Name, in.Chat.ID, in.Text, replay)
@@ -204,7 +219,12 @@ func (h *Host) receive(ctx context.Context, in *p.Inbound, replay bool) error {
 				return h.ledger.processed(in.ID)
 			}
 		}
-		s.enqueue(ctx, user, job{host: h, in: in, replay: replay})
+		s.enqueue(user, job{
+			ctx:  ctx,
+			run:  func(turn context.Context) error { return h.turn(turn, user, in, replay) },
+			done: func() error { return h.ledger.processed(in.ID) },
+			fail: h.fail,
+		})
 		return nil
 	}
 	if err != nil {
@@ -237,43 +257,47 @@ func (h *Host) turn(ctx context.Context, user string, in *p.Inbound, replay bool
 			return h.answer(in, saved)
 		}
 	}
-	session, err := s.Store.OpenAt(user, origin, s.Idle)
-	if err != nil {
-		return err
-	}
-	history, err := s.Store.History(session.ID, s.History)
-	if err != nil {
-		return err
-	}
-	ctx = approval.WithSession(memory.WithUser(ctx, user), session.ID)
 	ctx = schedule.WithOrigin(ctx, schedule.Target{Channel: h.Name, Chat: in.Chat.ID})
 	ctx = approval.WithApprover(ctx, &ChannelApprover{host: h, in: in, user: user})
 	ctx = tool.WithProgress(ctx, h.progress(in).report)
+	answer, _, err := s.converse(ctx, h.Name, user, origin, in.ID, in.Text)
+	if err != nil {
+		return err
+	}
+	return h.answer(in, answer)
+}
+
+// converse runs one message in the user's current session. The caller's context carries its approver.
+// saved is false when the turn failed: the answer then says so and the session is unchanged.
+func (s *Service) converse(ctx context.Context, surface, user string, origin memory.Origin, inbound, text string) (answer string, saved bool, err error) {
+	session, err := s.Store.OpenAt(user, origin, s.Idle)
+	if err != nil {
+		return "", false, err
+	}
+	history, err := s.Store.History(session.ID, s.History)
+	if err != nil {
+		return "", false, err
+	}
+	ctx = approval.WithSession(memory.WithUser(ctx, user), session.ID)
 	ctx = tool.WithDelegationHold(ctx, func() (bool, error) {
-		held, err := s.Store.DelegationHeld(user, h.Name, in.Chat.ID)
+		held, err := s.Store.DelegationHeld(user, origin.Channel, origin.Chat)
 		if err != nil {
-			s.status(h.Name, fmt.Sprintf("read delegation hold: %v", err))
+			s.status(surface, fmt.Sprintf("read delegation hold: %v", err))
 		}
 		return held, err
 	})
-	answer, next, err := s.Loop.Turn(ctx, history, in.Text)
+	answer, next, err := s.Loop.Turn(ctx, history, text)
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return "", false, ctx.Err()
 	}
 	if err != nil {
-		if sendErr := h.answer(in, "Ada could not complete this turn."); sendErr != nil {
-			return sendErr
-		}
-		s.status(h.Name, fmt.Sprintf("conversation turn: %v", err))
-		return nil
+		s.status(surface, fmt.Sprintf("conversation turn: %v", err))
+		return turnFailed, false, nil
 	}
 	// A budget stop can replace the provider's final text with a diagnostic.
 	last := &next[len(next)-1]
 	if last.Text() != answer {
 		last.Content = []provider.Block{{Type: "text", Text: answer}}
 	}
-	if err := s.Store.AppendAt(session.ID, origin, in.ID, next[len(history):]...); err != nil {
-		return err
-	}
-	return h.answer(in, answer)
+	return answer, true, s.Store.AppendAt(session.ID, origin, inbound, next[len(history):]...)
 }

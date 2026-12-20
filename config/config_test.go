@@ -33,6 +33,8 @@ func TestLoadRefusesInvalidSettings(t *testing.T) {
 		{`{` + basic + `,"mcp_servers":[{"name":"writes","command":"must not run","effect":"delegate"}]}`, "must declare effect read or write"},
 		{`{` + basic + `,"budget":{"timeout":"tomorrow"}}`, "budget.timeout"},
 		{`{` + basic + `,"budget":{"unexpected":1}}`, "unknown field"},
+		{`{` + basic + `,"desktop":{"listen":"0.0.0.0:8095"}}`, "desktop.allow_network"},
+		{`{` + basic + `,"desktop":{"enabled":true,"token":"x"}}`, "unknown field"},
 		{`{` + basic + `} {}`, "settings"},
 	} {
 		if _, err := Load(settingsFile(t, tc.settings)); err == nil || !strings.Contains(err.Error(), tc.want) {
