@@ -477,6 +477,22 @@ func (s *Store) OpenScheduled(user, job string) (Session, error) {
 	return s.open(user, Origin{Channel: "schedule", Chat: job, Sender: user}, 0, job)
 }
 
+// Current returns the session the user's next message would continue, without opening or changing it.
+func (s *Store) Current(user string, idle time.Duration) (Session, bool, error) {
+	if idle <= 0 {
+		idle = DefaultIdle
+	}
+	sessions, err := s.List(user, 0)
+	if err != nil {
+		return Session{}, false, err
+	}
+	i := slices.IndexFunc(sessions, func(session Session) bool { return session.ScheduledJob == "" })
+	if i < 0 || time.Since(sessions[i].Updated) > idle {
+		return Session{}, false, nil
+	}
+	return sessions[i], true, nil
+}
+
 func (s *Store) open(user string, origin Origin, idle time.Duration, job string) (Session, error) {
 	if !ValidIdentity(user) || !validOrigin(origin.Channel, origin.Chat, origin.Sender) {
 		return Session{}, fmt.Errorf("invalid session user or origin")

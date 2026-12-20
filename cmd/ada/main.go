@@ -325,7 +325,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		defer stop()
 		service := newServeService(settings, conversation, diagnostics)
 		if settings.Desktop.Enabled {
-			data := desktop.Data{Owner: settings.Owner, DataDir: settings.DataDir, Memory: store, Learn: service.LearningStore()}
+			desk, err := service.NewDesk()
+			if err != nil {
+				return err
+			}
+			data := desktop.Data{Owner: settings.Owner, DataDir: settings.DataDir, Memory: store, Learn: service.LearningStore(), Desk: desk}
 			server, err := desktop.New(settings.Desktop, settings.DataDir, data, service.Status)
 			if err != nil {
 				return err

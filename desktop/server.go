@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -142,9 +143,9 @@ func (s *Server) newCode() error {
 
 func (s *Server) handler() http.Handler {
 	api := http.NewServeMux()
-	for path, read := range s.data.reads() {
+	read := func(path string, load func(*http.Request) (any, error)) {
 		api.HandleFunc("GET /api/"+path, func(w http.ResponseWriter, r *http.Request) {
-			value, err := read()
+			value, err := load(r)
 			if err != nil {
 				s.status(fmt.Sprintf("desktop %s: %v", path, err))
 				fail(w, http.StatusInternalServerError, "Ada could not read this. The error is in Ada's log.")
@@ -153,6 +154,13 @@ func (s *Server) handler() http.Handler {
 			reply(w, value)
 		})
 	}
+	for path, load := range s.data.reads() {
+		read(path, func(*http.Request) (any, error) { return load() })
+	}
+	read("talk", func(r *http.Request) (any, error) {
+		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64) // anything else asks for everything
+		return s.data.talk(since)
+	})
 	for path, change := range s.data.actions() {
 		api.HandleFunc("POST /api/"+path, s.act(path, change))
 	}
