@@ -67,6 +67,34 @@ type RunFailed struct {
 
 func (e *RunFailed) Error() string { return e.Detail }
 
+// ErrHeld marks a delegation the user put on hold. The turn goes on without it.
+var ErrHeld = errors.New("delegation on hold")
+
+// ErrHoldUnreadable marks a delegation held because Ada could not read the hold.
+var ErrHoldUnreadable = errors.New("delegation hold unreadable")
+
+type holdKey struct{}
+
+// WithDelegationHold makes Run refuse delegations while held reports true.
+// It is read at each call, so a hold set during a turn applies at once; an error counts as held.
+func WithDelegationHold(ctx context.Context, held func() (bool, error)) context.Context {
+	return context.WithValue(ctx, holdKey{}, held)
+}
+
+func heldError(ctx context.Context, name string) error {
+	held, _ := ctx.Value(holdKey{}).(func() (bool, error))
+	if held == nil {
+		return nil
+	}
+	switch on, err := held(); {
+	case err != nil:
+		return fmt.Errorf("%s not run: Ada could not read whether delegation is on hold in this chat, so it stays held: %w %w", name, ErrHeld, ErrHoldUnreadable)
+	case on:
+		return fmt.Errorf("%s not run: the user put delegation on hold in this chat until they send /release. Do not start this work another way: %w", name, ErrHeld)
+	}
+	return nil
+}
+
 type approvedSummaryKey struct{}
 type approvalTimeKey struct{}
 
@@ -134,6 +162,12 @@ func (r *Registry) Run(ctx context.Context, name string, input json.RawMessage) 
 		return "", fmt.Errorf("unknown tool %q", name)
 	}
 	t := r.tools[name]
+	// Checked before the call is classified, so a held delegation neither runs nor asks for approval.
+	if t.Effect() == DelegateEffect {
+		if err := heldError(ctx, name); err != nil {
+			return "", err
+		}
+	}
 	effect := t.Effect()
 	if c, ok := t.(CallEffect); ok {
 		var err error

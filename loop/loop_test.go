@@ -426,3 +426,121 @@ func TestTurnEndsWhenARunFails(t *testing.T) {
 		}
 	}
 }
+
+type delegateTool func()
+
+func (delegateTool) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "delegate_to_hrn"} }
+func (delegateTool) Effect() tool.Effect     { return tool.DelegateEffect }
+func (f delegateTool) Run(context.Context, json.RawMessage) (string, error) {
+	f()
+	return "", nil
+}
+
+func TestTurnGoesOnWhenDelegationIsHeld(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		budget     Budget
+		reply      string // the model's text after the held call
+		again      bool   // the model asks to delegate again instead
+		unreadable bool
+		answer     string
+		calls      int
+	}{
+		{"model answers", Budget{}, "I read the issue and will wait.", false, false, "I read the issue and will wait.\n\n" + HeldNote, 2},
+		{"empty answer", Budget{}, "", false, false, HeldNote, 2},
+		{"hold unreadable", Budget{}, "I will wait.", false, true, "I will wait.\n\n" + UnreadableHoldNote, 2},
+		{"budget stops", Budget{MaxIterations: 1}, "", false, false, "Stopped: the iteration budget (1) was reached.\n\n" + HeldNote, 1},
+		{"model asks again", Budget{}, "", true, false, stoppedForHold + "\n\n" + HeldNote, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := &tool.Registry{}
+			if err := registry.Add(delegateTool(func() { t.Error("a held delegation ran") })); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			p := loopProvider(func(_ context.Context, r provider.Request) (provider.Response, error) {
+				calls++
+				if calls == 1 || tc.again {
+					return provider.Response{Content: []provider.Block{
+						{Type: "tool_use", ID: fmt.Sprintf("call%d", calls), Name: "delegate_to_hrn", Input: json.RawMessage(`{}`)},
+						{Type: "tool_use", ID: fmt.Sprintf("other%d", calls), Name: "unknown", Input: json.RawMessage(`{}`)},
+					}}, nil
+				}
+				return provider.Response{Content: []provider.Block{{Type: "text", Text: tc.reply}}}, nil
+			})
+			ctx := tool.WithDelegationHold(t.Context(), func() (bool, error) {
+				if tc.unreadable {
+					return false, errors.New("unreadable hold file")
+				}
+				return true, nil
+			})
+			l := Loop{Provider: p, Tools: registry, Budget: tc.budget}
+			answer, history, err := l.Turn(ctx, nil, "start work, do not delegate yet")
+			if err != nil || answer != tc.answer || calls != tc.calls {
+				t.Fatalf("Turn = %q, %v, model calls %d; want %q", answer, err, calls, tc.answer)
+			}
+			if last := history[len(history)-1]; last.Role != "assistant" || last.Text() != answer {
+				t.Fatalf("saved answer = %+v", last)
+			}
+			if result := history[2].Content[0]; !result.IsError || !strings.Contains(result.Text, map[bool]string{false: "/release", true: "could not read"}[tc.unreadable]) {
+				t.Fatalf("held result = %+v", result)
+			}
+			if tc.again {
+				// The repeated call and the rest of its reply are not run.
+				if results := history[4].Content; len(results) != 2 || results[1].Text != skippedForHold {
+					t.Fatalf("second results = %+v", results)
+				}
+			}
+		})
+	}
+}
+
+// The note also ends a turn that a time limit or a refusal stops after a held call.
+func TestHeldNoteOnTimeoutAndRefusal(t *testing.T) {
+	held := func(ctx context.Context) context.Context {
+		return tool.WithDelegationHold(ctx, func() (bool, error) { return true, nil })
+	}
+	delegate := provider.Response{Content: []provider.Block{{Type: "tool_use", ID: "held", Name: "delegate_to_hrn", Input: json.RawMessage(`{}`)}}}
+	t.Run("timeout", func(t *testing.T) {
+		registry := &tool.Registry{}
+		if err := registry.Add(delegateTool(func() { t.Error("a held delegation ran") })); err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		p := loopProvider(func(ctx context.Context, _ provider.Request) (provider.Response, error) {
+			if calls++; calls == 1 {
+				return delegate, nil
+			}
+			<-ctx.Done()
+			return provider.Response{}, ctx.Err()
+		})
+		l := Loop{Provider: p, Tools: registry, Budget: Budget{Timeout: 100 * time.Millisecond}}
+		answer, _, err := l.Turn(held(t.Context()), nil, "wait")
+		if want := "Stopped: the timeout budget (100ms) was reached.\n\n" + HeldNote; err != nil || answer != want {
+			t.Fatalf("Turn = %q, %v; want %q", answer, err, want)
+		}
+	})
+	t.Run("refusal", func(t *testing.T) {
+		registry := &tool.Registry{Recorder: approval.Log(t.TempDir())}
+		for _, add := range []tool.Tool{delegateTool(func() { t.Error("a held delegation ran") }), writeTool(func() { t.Error("a refused write ran") })} {
+			if err := registry.Add(add); err != nil {
+				t.Fatal(err)
+			}
+		}
+		calls := 0
+		p := loopProvider(func(context.Context, provider.Request) (provider.Response, error) {
+			if calls++; calls == 1 {
+				return delegate, nil
+			}
+			return provider.Response{Content: []provider.Block{{Type: "tool_use", ID: "write", Name: "write_tool", Input: json.RawMessage(`{}`)}}}, nil
+		})
+		ctx := approval.WithApprover(held(t.Context()), askFunc(func(context.Context, approval.Request) (approval.Decision, error) {
+			return approval.Decision{By: "chat"}, nil
+		}))
+		l := Loop{Provider: p, Tools: registry}
+		answer, history, err := l.Turn(ctx, nil, "wait")
+		if want := "Not run: write_tool was not approved. I am waiting for you.\n\n" + HeldNote; err != nil || answer != want || history[len(history)-1].Text() != want {
+			t.Fatalf("Turn = %q, %v; want %q", answer, err, want)
+		}
+	})
+}

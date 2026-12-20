@@ -52,7 +52,8 @@ command or a desktop view. Run both examples and their tests from a checkout wit
 `go test -count=1 -v -run Brief ./memory`.
 
 Ada also reports delegated work in progress. A failed delegation ends the turn with a report
-once any approved retries are exhausted. See [delegation](docs/design.md#tools-and-delegation)
+once any approved retries are exhausted. `/hold` keeps Ada from delegating in a chat until
+`/release`. See [delegation](docs/design.md#tools-and-delegation)
 and the [changelog](CHANGELOG.md).
 
 ### Open work

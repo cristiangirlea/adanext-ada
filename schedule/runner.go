@@ -197,6 +197,16 @@ func (r *Runner) prompt(ctx context.Context, j Job) (string, *tool.MissingFacts,
 		return "", nil, err
 	}
 	ctx = approval.WithApprover(approval.WithSession(memory.WithUser(ctx, r.Owner), session.ID), nil)
+	if j.Target.Channel != "" {
+		// A job that answers into a chat honours that chat's hold.
+		ctx = tool.WithDelegationHold(ctx, func() (bool, error) {
+			held, err := m.DelegationHeld(r.Owner, j.Target.Channel, j.Target.Chat)
+			if err != nil {
+				r.log(fmt.Sprintf("job %s read delegation hold: %v", j.ID, err))
+			}
+			return held, err
+		})
+	}
 	turn := *r.Loop
 	turn.MaxIterations, turn.Timeout, turn.StopOnApproval = j.Budget.MaxIterations, j.Budget.Timeout, true
 	var missing *tool.MissingFacts
