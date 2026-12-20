@@ -30,9 +30,10 @@ type KnowledgeReview struct {
 type knowledgeDiagnostics struct {
 	write   func(string)
 	pending string
+	next    time.Time
 }
 
-// WithDiagnostics reports a pending draft once over the lifetime of this review schedule.
+// WithDiagnostics reports a pending draft and a back-off once each over the lifetime of this review schedule.
 func (k KnowledgeReview) WithDiagnostics(write func(string)) KnowledgeReview {
 	k.diagnostics = &knowledgeDiagnostics{write: write}
 	return k
@@ -174,7 +175,7 @@ func ProposeKnowledge(ctx context.Context, s Store, owner string, k KnowledgeRev
 				return err
 			}
 			if b := tx.KnowledgeBackoff; !k.SkipBackoff && b.waiting(time.Now()) {
-				k.diagnose("next knowledge review attempt at %s", b.Next.Format(time.RFC3339Nano))
+				k.diagnoseBackoff(b)
 				return nil
 			}
 			for _, p := range tx.Proposals {
@@ -255,6 +256,14 @@ func (k KnowledgeReview) diagnose(format string, args ...any) {
 	}
 }
 
+// diagnoseBackoff names each next attempt once: a sweep runs many times during one back-off.
+func (k KnowledgeReview) diagnoseBackoff(b *knowledgeBackoff) {
+	if d := k.diagnostics; d != nil && !d.next.Equal(b.Next) {
+		d.next = b.Next
+		k.diagnose("next knowledge review attempt at %s", b.Next.Format(time.RFC3339Nano))
+	}
+}
+
 const maxRunFailures = 3
 
 func (tx *transaction) markRunReviewed(id string) {
@@ -315,7 +324,7 @@ func (k KnowledgeReview) saveReview(ctx context.Context, tx *transaction, cause 
 		k.diagnose("marked runs reviewed after %d consecutive failures: %s", maxRunFailures, strings.Join(retired, ", "))
 	}
 	if b := tx.KnowledgeBackoff; b != nil {
-		k.diagnose("next knowledge review attempt at %s", b.Next.Format(time.RFC3339Nano))
+		k.diagnoseBackoff(b)
 	}
 	return cause
 }
