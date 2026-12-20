@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -57,15 +58,17 @@ func TestMain(m *testing.M) {
 				addr = os.Getenv(name)
 			}
 		}
-		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		// Longer than the test waits for it: the test may already hold a connection a shorter dial gives up on.
+		conn, err := net.DialTimeout("tcp", addr, 2*startWait)
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "fake channel:", err)
 			os.Exit(2)
 		}
-		if _, ok := os.LookupEnv("LANG"); ok {
-			os.Exit(3)
-		}
-		if _, ok := os.LookupEnv("ADA_PRIVATE_TEST"); ok {
-			os.Exit(4)
+		for i, name := range []string{"LANG", "ADA_PRIVATE_TEST"} {
+			if _, ok := os.LookupEnv(name); ok {
+				fmt.Fprintln(conn, name, "reached the plugin")
+				os.Exit(3 + i)
+			}
 		}
 		// Only a channel whose egress is set gets a proxy, never one from Ada's environment.
 		proxy, set := os.LookupEnv("ADA_CHANNEL_PROXY")
@@ -137,6 +140,25 @@ type fixture struct {
 	stop        context.CancelFunc
 	calls       atomic.Int32
 	blocking    chan struct{}
+	log         serveLog
+}
+
+// serveLog keeps what serve reports, such as a plugin's stderr, for a failed test to show.
+type serveLog struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *serveLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(b)
+}
+
+func (l *serveLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -229,7 +251,7 @@ func (f *fixture) manifest() {
 }
 func (f *fixture) start() {
 	f.startServer(func(ctx context.Context) error {
-		return run(ctx, []string{"serve", "-config", f.config}, nil, io.Discard, io.Discard)
+		return run(ctx, []string{"serve", "-config", f.config}, nil, io.Discard, &f.log)
 	})
 }
 func (f *fixture) startServer(serve func(context.Context) error) {
@@ -241,7 +263,10 @@ func (f *fixture) startServer(serve func(context.Context) error) {
 	f.t.Cleanup(func() {
 		stop()
 		select {
-		case <-done:
+		case err := <-done:
+			if f.t.Failed() {
+				f.t.Logf("serve returned %v and reported:\n%s", err, f.log.String())
+			}
 		case <-time.After(startWait):
 			f.t.Error("serve did not exit")
 		}
@@ -257,17 +282,24 @@ func (f *fixture) handshake() *p.Hello {
 	f.listener.(*net.TCPListener).SetDeadline(time.Now().Add(startWait))
 	c, err := f.listener.Accept()
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Fatalf("fake plugin did not connect: %v", err)
 	}
 	f.t.Cleanup(func() { c.Close() })
 	f.conn = c
 	f.lines = bufio.NewScanner(c)
+	accepted, left := time.Now(), strings.Count(f.log.String(), "disconnected")
+	c.SetReadDeadline(accepted.Add(eventWait))
 	if !f.lines.Scan() {
-		f.t.Fatal("missing fake plugin PID")
+		waited := time.Since(accepted).Round(time.Millisecond)
+		// Let serve report why the plugin left before the failed test cancels it.
+		for end := time.Now().Add(2 * time.Second); strings.Count(f.log.String(), "disconnected") == left && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		f.t.Fatalf("missing fake plugin PID: connection ended %v after it was accepted (read error: %v)", waited, f.lines.Err())
 	}
 	f.pid, err = strconv.Atoi(f.lines.Text())
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Fatalf("fake plugin sent %q, not its PID", f.lines.Text())
 	}
 	f.seq = 1
 	h, ok := f.frame().(*p.Hello)
