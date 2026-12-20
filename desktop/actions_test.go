@@ -43,12 +43,13 @@ func TestEveryActionNeedsASignInAndThisPage(t *testing.T) {
 	if err := f.store.Link("echo", "carol", "owner"); err != nil {
 		t.Fatal(err)
 	}
-	// All but the proposal requests would change something if they were let through.
+	// Those that name a real record would change something if they were let through.
 	bodies := map[string]map[string]any{
 		"pair": {"code": code}, "unpair": {"id": linkID(memory.Link{Channel: "echo", Sender: "carol"})},
 		"jobs/enable": {"id": job.ID, "enabled": false}, "jobs/remove": {"id": job.ID},
 		"facts/add": {"text": "likes coffee"}, "facts/remove": {"id": fact.ID},
 		"proposals/keep": {"id": "A"}, "proposals/reject": {"id": "A"},
+		"talk/say": {"text": "/hold"}, "talk/answer": {"id": "A", "approve": true}, "talk/dismiss": {"id": "A"},
 	}
 	signedIn := f.browser()
 	f.signIn(signedIn)
@@ -76,6 +77,9 @@ func TestEveryActionNeedsASignInAndThisPage(t *testing.T) {
 	}
 	if _, ok := f.store.Resolve("echo", "bob"); ok {
 		t.Fatal("paired without permission")
+	}
+	if held, err := f.store.DelegationHeld("owner", "cli", "desktop"); err != nil || held {
+		t.Fatal("a message was taken without permission", err)
 	}
 	if _, ok := f.store.Resolve("echo", "carol"); !ok {
 		t.Fatal("unpaired without permission")

@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,7 @@ type Server struct {
 	code     string // signs in one browser, then changes
 	closed   bool
 	sessions map[[sha256.Size]byte]time.Time
+	faults   map[string]string // the last error each page met
 }
 
 type link struct {
@@ -69,7 +71,7 @@ func New(settings Settings, dataDir string, data Data, status func(string)) (*Se
 	if err != nil {
 		return nil, fmt.Errorf("open data directory: %w", err)
 	}
-	return &Server{settings: settings, data: data, status: status, dir: dir, instance: rand.Text(), sessions: map[[sha256.Size]byte]time.Time{}}, nil
+	return &Server{settings: settings, data: data, status: status, dir: dir, instance: rand.Text(), sessions: map[[sha256.Size]byte]time.Time{}, faults: map[string]string{}}, nil
 }
 
 // Start listens and serves until stop is called; a listen error is returned, never retried on another address.
@@ -140,19 +142,41 @@ func (s *Server) newCode() error {
 	return nil
 }
 
+// report logs a fault once until it changes or clears, since an open page asks again every moment.
+func (s *Server) report(path string, err error) {
+	fault := ""
+	if err != nil {
+		fault = err.Error()
+	}
+	s.mu.Lock()
+	news := s.faults[path] != fault
+	s.faults[path] = fault
+	s.mu.Unlock()
+	if news && err != nil {
+		s.status(fmt.Sprintf("desktop %s: %s", path, fault))
+	}
+}
+
 func (s *Server) handler() http.Handler {
 	api := http.NewServeMux()
-	for path, read := range s.data.reads() {
+	read := func(path string, load func(*http.Request) (any, error)) {
 		api.HandleFunc("GET /api/"+path, func(w http.ResponseWriter, r *http.Request) {
-			value, err := read()
+			value, err := load(r)
+			s.report(path, err)
 			if err != nil {
-				s.status(fmt.Sprintf("desktop %s: %v", path, err))
 				fail(w, http.StatusInternalServerError, "Ada could not read this. The error is in Ada's log.")
 				return
 			}
 			reply(w, value)
 		})
 	}
+	for path, load := range s.data.reads() {
+		read(path, func(*http.Request) (any, error) { return load() })
+	}
+	read("talk", func(r *http.Request) (any, error) {
+		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64) // anything else asks for everything
+		return s.data.talk(since)
+	})
 	for path, change := range s.data.actions() {
 		api.HandleFunc("POST /api/"+path, s.act(path, change))
 	}

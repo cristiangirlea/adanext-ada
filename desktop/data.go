@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/internal/terminal"
 	"github.com/cristiangirlea/adanext-ada/learn"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -20,6 +21,7 @@ type Data struct {
 	DataDir string
 	Memory  *memory.Store
 	Learn   learn.Store
+	Desk    *channel.Desk
 }
 
 type pairingsView struct {
@@ -86,6 +88,64 @@ type approvalView struct {
 	Reason   string    `json:"reason"`
 	By       string    `json:"by"`
 	At       time.Time `json:"at"`
+}
+
+type talkView struct {
+	Version  int64         `json:"version"`
+	Busy     bool          `json:"busy"`
+	Messages []messageView `json:"messages"` // null when nothing changed
+	Waiting  []string      `json:"waiting"`
+	Notes    []string      `json:"notes"`
+	Failed   []failedView  `json:"failed"`
+	Notice   string        `json:"notice"`
+	Asks     []askView     `json:"asks"`
+}
+type messageView struct {
+	Role  string   `json:"role"`
+	Text  string   `json:"text"`
+	Tools []string `json:"tools"`
+}
+type failedView struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+type askView struct {
+	ID      string    `json:"id"`
+	Tool    string    `json:"tool"`
+	Effect  string    `json:"effect"`
+	Summary string    `json:"summary"`
+	Expires time.Time `json:"expires"`
+}
+
+func (d Data) talk(since int64) (any, error) {
+	now, err := d.Desk.View(since)
+	if err != nil {
+		return nil, err
+	}
+	view := talkView{Version: now.Version, Busy: now.Busy, Notice: terminal.Text(now.Notice), Waiting: []string{}, Notes: []string{}, Failed: []failedView{}, Asks: []askView{}}
+	for _, text := range now.Waiting {
+		view.Waiting = append(view.Waiting, terminal.Text(text))
+	}
+	for _, text := range now.Notes {
+		view.Notes = append(view.Notes, terminal.Text(text))
+	}
+	for _, f := range now.Failed {
+		view.Failed = append(view.Failed, failedView{f.ID, terminal.Text(f.Text)})
+	}
+	for _, a := range now.Asks {
+		view.Asks = append(view.Asks, askView{a.ID, terminal.Field(a.Tool), terminal.Field(a.Effect), terminal.Text(a.Summary), a.Expires})
+	}
+	if now.Messages != nil {
+		view.Messages = []messageView{}
+	}
+	for _, m := range now.Messages {
+		shown := messageView{Role: m.Role, Text: terminal.Text(m.Text), Tools: []string{}}
+		for _, name := range m.Tools {
+			shown.Tools = append(shown.Tools, terminal.Field(name))
+		}
+		view.Messages = append(view.Messages, shown)
+	}
+	return view, nil
 }
 
 func (d Data) reads() map[string]func() (any, error) {

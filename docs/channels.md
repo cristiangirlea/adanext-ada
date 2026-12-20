@@ -40,7 +40,8 @@ Only one serve or chat process can write sessions in a data directory. Ctrl-C
 or SIGTERM on Unix cancels active turns and closes plugin stdin. Ada kills a
 plugin tree that is still running after four seconds. A missing or mismatched
 manifest or an incompatible handshake stops that channel. Serve continues until
-all enabled channels have failed or it receives a shutdown signal.
+all enabled channels have failed or it receives a shutdown signal. With the
+[desktop pages](desktop.md) on, it also continues after every channel has failed.
 
 ## Pairing and conversations
 
@@ -60,14 +61,16 @@ take turns in order. Send `/new` to start a session or `/stop` from any paired
 channel to cancel the current turn. `/stop` also drops the user's messages that
 were waiting behind that turn, `/new` included, from every channel linked to
 that user, so they never come back as new requests, now or after a restart;
-the reply says how many were dropped.
+the reply says how many were dropped. The [desktop](desktop.md) counts as one
+more place: `/stop` there and `/stop` here each end the other's turn and drop
+the other's waiting messages.
 Send `/hold` to keep Ada from delegating for you in that chat until you send
 `/release` (see [delegation](design.md#tools-and-delegation)). Both are
 answered at once, even during a turn, and a hold applies to the running turn's
 next delegation. The hold belongs to you in that chat: it outlasts `/new`, idle
 sessions and restarts, and a hold in one chat does not hold another. If Ada
 cannot change the hold, the reply says so and the channel keeps serving. `ada
-chat` takes the same two commands.
+chat` and the desktop take the same two commands, each with a hold of its own.
 
 When a tool needs approval, Ada sends its summary with **Approve** and **Deny**
 buttons. Only the original sender in the same channel and chat can answer that
@@ -77,7 +80,8 @@ prompt. Typed text cannot grant approval. The deadline is `approvals.timeout`.
 When groups are disabled, Ada can offer [learning proposals](learning.md)
 in the session's most recent chat if its origin was recorded as private and
 the sender is still linked to the same user. Older origins without a chat
-type and group chats leave proposals for the CLI. While a plugin reconnects,
+type and group chats leave proposals for the CLI, and so does a session last
+used in the terminal or on the desktop. While a plugin reconnects,
 Ada queues eligible offers in its outbox and rechecks them before delivery.
 The **Keep** (or **Keep anyway**) and **Forget it** buttons survive a serve
 restart until the offer expires or the proposal is decided. If the profile

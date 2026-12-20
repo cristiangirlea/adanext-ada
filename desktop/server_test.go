@@ -17,19 +17,21 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/learn"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/schedule"
 )
 
 type fixture struct {
-	t      *testing.T
-	dir    string
-	store  *memory.Store
-	server *Server
-	client *browser
-	mu     sync.Mutex
-	log    []string
+	t       *testing.T
+	dir     string
+	store   *memory.Store
+	service *channel.Service
+	server  *Server
+	client  *browser
+	mu      sync.Mutex
+	log     []string
 }
 
 func start(t *testing.T, settings Settings) *fixture {
@@ -45,7 +47,12 @@ func start(t *testing.T, settings Settings) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(unlock)
-	data := Data{Owner: "owner", DataDir: f.dir, Memory: f.store, Learn: learn.Store{Memory: f.store}}
+	f.service = &channel.Service{Store: f.store, Owner: "owner"}
+	desk, err := f.service.NewDesk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := Data{Owner: "owner", DataDir: f.dir, Memory: f.store, Learn: learn.Store{Memory: f.store}, Desk: desk}
 	f.server, err = New(settings, f.dir, data, func(line string) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

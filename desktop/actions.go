@@ -22,6 +22,7 @@ type action struct {
 	Text    string `json:"text"`
 	Enabled *bool  `json:"enabled"`
 	Outside bool   `json:"outside"`
+	Approve *bool  `json:"approve"`
 }
 
 // actions change records through the same calls as Ada's commands, so the same rules hold.
@@ -32,6 +33,9 @@ func (d Data) actions() map[string]func(action) (string, error) {
 		"facts/add": d.addFact, "facts/remove": d.removeFact,
 		"proposals/keep":   func(a action) (string, error) { return d.decide(a, "keep") },
 		"proposals/reject": func(a action) (string, error) { return d.decide(a, "reject") },
+		"talk/say":         func(a action) (string, error) { return "", d.Desk.Say(a.Text) },
+		"talk/answer":      d.answer,
+		"talk/dismiss":     func(a action) (string, error) { d.Desk.Dismiss(a.ID); return "", nil },
 	}
 }
 
@@ -61,7 +65,9 @@ func (s *Server) act(path string, change func(action) (string, error)) http.Hand
 			fail(w, http.StatusInternalServerError, "Ada could not finish this. The error is in Ada's log.")
 			return
 		}
-		s.status(fmt.Sprintf("desktop %s: %s", path, done))
+		if done != "" {
+			s.status(fmt.Sprintf("desktop %s: %s", path, done))
+		}
 		reply(w, map[string]string{"done": terminal.Text(done)})
 	}
 }
@@ -123,6 +129,17 @@ func (d Data) addFact(a action) (string, error) {
 
 func (d Data) removeFact(a action) (string, error) {
 	return "Ada forgot this.", d.Memory.RemoveFact(d.Owner, a.ID)
+}
+
+func (d Data) answer(a action) (string, error) {
+	if a.Approve == nil {
+		return "", memory.Refusal("say whether Ada may do this")
+	}
+	done := "Denied."
+	if *a.Approve {
+		done = "Approved."
+	}
+	return done, d.Desk.Decide(a.ID, *a.Approve)
 }
 
 func (d Data) decide(a action, decision string) (string, error) {
