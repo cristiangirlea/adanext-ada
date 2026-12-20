@@ -71,7 +71,7 @@ func TestChatMemoryCommands(t *testing.T) {
 		t.Fatal(out, first, second, err)
 	}
 	out, _, err = invoke("", "search", "first")
-	if err != nil || !strings.Contains(out, "session:") {
+	if err != nil || !strings.Contains(out, "session:") || !strings.Contains(out, "  excerpt of an earlier message from the user\n> ") {
 		t.Fatal(out, err)
 	}
 	out, _, err = invoke("", "profile", "add", "prefers tea")

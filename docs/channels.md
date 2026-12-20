@@ -35,8 +35,8 @@ whose `secret_env` names a variable Ada passes to other programs (`PATH`,
 name; see [Security](security.md#environment)), since that program would get
 the plugin's token too. Two enabled channels whose manifests name the same
 `secret_env` both fail to start, so neither plugin gets the other's token. A plugin
-still runs as the same user as Ada; separating them belongs to the isolation
-slice. The hosts list
+still runs as the same user as Ada (see
+[Security](security.md#what-it-does-not-cover-yet)). The hosts list
 documents intended network destinations: each entry is an exact host name or
 `*.` and a domain of at least two labels, matching exactly one label before it
 (`*.discord.gg` matches `gateway-us-east1-b.discord.gg`, not `a.b.discord.gg`).
@@ -88,7 +88,17 @@ With `groups: true`, pairing still applies to each sender.
 Replies and approval prompts are visible in
 the originating chat. Linked identities share the user's active session and
 take turns in order. Send `/new` to start a session or `/stop` from any paired
-channel to cancel the current turn.
+channel to cancel the current turn. `/stop` also drops the user's messages that
+were waiting behind that turn, `/new` included, from every channel linked to
+that user, so they never come back as new requests, now or after a restart;
+the reply says how many were dropped.
+Send `/hold` to keep Ada from delegating for you in that chat until you send
+`/release` (see [delegation](design.md#tools-and-delegation)). Both are
+answered at once, even during a turn, and a hold applies to the running turn's
+next delegation. The hold belongs to you in that chat: it outlasts `/new`, idle
+sessions and restarts, and a hold in one chat does not hold another. If Ada
+cannot change the hold, the reply says so and the channel keeps serving. `ada
+chat` takes the same two commands.
 
 When a tool needs approval, Ada sends its summary with **Approve** and **Deny**
 buttons. Only the original sender in the same channel and chat can answer that
@@ -104,6 +114,16 @@ The **Keep** (or **Keep anyway**) and **Forget it** buttons survive a serve
 restart until the offer expires or the proposal is decided. If the profile
 refuses a keep, Ada replies in that chat with a short reason and leaves the
 proposal pending.
+
+## Delegated runs
+
+When a turn delegates coding work to hrn, the chat sees the run while it
+works, as replies to the message that asked for it. The plugin protocol cannot
+edit a sent message, so Ada coalesces the [progress lines](design.md#tools-and-delegation):
+one message with the run ID as soon as hrn accepts the task, at most two
+updates at least a minute apart with the steps since the last message, and
+one message when the run ends. A message shows at most five lines and says
+how many earlier steps it left out. The answer follows as usual.
 
 ## Delivery and recovery
 

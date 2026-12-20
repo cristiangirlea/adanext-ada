@@ -50,10 +50,32 @@ type Task struct {
 	Purpose string `json:"purpose,omitempty"`
 }
 
+// EventAccepted is Ada's own first event, carrying the run ID once hrn accepts the task.
+const EventAccepted = "accepted"
+
 type Event struct {
-	Kind string `json:"kind"`
-	Tool string `json:"tool"`
-	Text string `json:"text"`
+	Kind    string     `json:"kind"`
+	Tool    string     `json:"tool"`
+	Text    string     `json:"text"`
+	Input   EventInput `json:"input"`
+	IsError bool       `json:"is_error"`
+}
+
+// EventInput is the part of a tool call's input that Ada reads.
+type EventInput struct {
+	Background bool `json:"run_in_background"`
+}
+
+// UnmarshalJSON never fails: the input is the delegated model's own text, and
+// a malformed one must not end the run.
+func (in *EventInput) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Background json.RawMessage `json:"run_in_background"`
+	}
+	if json.Unmarshal(data, &raw) == nil {
+		_ = json.Unmarshal(raw.Background, &in.Background)
+	}
+	return nil
 }
 
 type Result struct {
@@ -349,6 +371,9 @@ func readRun(r *protocolReader, onEvent func(Event), attemptID string, start fun
 				return Result{}, fmt.Errorf("invalid hrn accepted message")
 			}
 			runID = line.RunID
+			if onEvent != nil {
+				onEvent(Event{Kind: EventAccepted, Text: runID})
+			}
 		case "event", "result":
 			if runID == "" || line.RunID != runID || line.AttemptID != attemptID {
 				return Result{}, fmt.Errorf("unexpected hrn %s identifiers", line.Type)

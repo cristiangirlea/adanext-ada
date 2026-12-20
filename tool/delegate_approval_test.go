@@ -49,4 +49,20 @@ func TestAutoDelegateRequiresExactApproval(t *testing.T) {
 			}
 		})
 	}
+	// An approval without retries does not cover a run that asks for them.
+	t.Run("other retries", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "started")
+		t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
+		plain, err := d.Summary(task(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		retried, _ := json.Marshal(map[string]any{"prompt": "change the code", "purpose": "implement", "dir": dir, "retries": 2})
+		if _, err := d.Run(context.WithValue(t.Context(), approvedSummaryKey{}, plain), retried); err == nil || !strings.Contains(err.Error(), "requires approval for this exact task") {
+			t.Errorf("Run = %v", err)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("fake hrn start marker: stat = %v", err)
+		}
+	})
 }

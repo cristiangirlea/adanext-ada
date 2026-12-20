@@ -3,6 +3,31 @@
 What stands between Ada and your computer, and what does not. The operating system is the real
 boundary; the rest is checks that stop plausible accidents.
 
+## The boundaries
+
+- **Who can talk to Ada, and what Ada may start.** Pairing and allowlists decide who reaches
+  Ada ([Channels](channels.md)); approvals decide which writes and sends it may start
+  ([Approvals](approvals.md)). Neither limits what a started program can then do.
+- **Commands.** A script job's command runs only through the adanext-exec gate: a policy
+  allows or refuses it, a timeout stops its whole process tree, and an audit line records it.
+  No setting, and no isolation mode, starts a script without the gate.
+- **Environment.** A program Ada starts gets an allowlist of variables, never Ada's whole
+  environment, so a key or token kept under a name of its own reaches only the program named
+  for it.
+- **Isolation.** It is off by default: a script then runs as you. With `isolation.mode`
+  `container` or `user`, a script job runs where it cannot read your home or Ada's data,
+  read-only unless you turn `write` on. In a container it reaches only the hosts its job
+  lists; as an account, only as far as the firewall rules you set up hold it.
+- **Work that cannot be isolated yet is not run outside.** While isolation is on, a
+  delegation from a chat channel or a schedule is refused and the knowledge review of
+  `ada serve` is skipped, since both start hrn on this computer.
+- **Ada itself runs as you, in every mode.** Its own tools (reading files under the
+  configured roots, fetching a public page, MCP tools, memory) and its connections to model
+  providers and HTTP MCP servers are held by their own checks and by approvals, not by the
+  operating system.
+
+[What it does not cover yet](#what-it-does-not-cover-yet) lists where each of these ends.
+
 ## Commands
 
 Every command a script job runs goes through
@@ -40,6 +65,24 @@ itself. The audit line is the record of what happened.
 Ada waits ten seconds past the timeout for the gate to stop the script and write its audit line,
 then kills the gate's process tree itself.
 
+### What text matching cannot stop
+
+The gate reads the command line Ada hands it, as text, and nothing else: not the files the
+command names, and not what the program does once it runs. So a policy does not stop:
+
+- **A script or program that does the refused thing itself.** `my-check --brief` is judged
+  as those words, whatever the program does.
+- **The same action by another route.** A program that pushes, publishes or deletes through
+  a library or an API instead of the command a rule names, or a command put together while the
+  script runs (decoded, downloaded or computed), never shows the text a rule matches.
+- **A file reached by another name.** A secret file is recognised by its name on the command
+  line, not through a link or a Windows short name that leads to it.
+- **Anything an allowed command does while it runs.** It reads what its account can read and,
+  unless the job is isolated, reaches what its account can reach.
+
+What holds then is the operating system: the account the command runs as, the container, the
+firewall. That is what [isolation](#isolation) is for.
+
 ## Environment
 
 Every process Ada starts gets an allowlist of variables, never Ada's whole environment, so a
@@ -49,9 +92,12 @@ key or token reaches a program only when that program is named as needing it:
 |---|---|
 | Script jobs, learning's git, MCP servers | The system variables a program needs to start and find its files: `PATH`, `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`, `TMPDIR`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `LANG`, `LC_ALL`. An MCP server also gets the `env` its settings give it; git also gets `LC_ALL=C`; the gate also gets `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. |
 | A channel plugin | The system variables and its own `secret_env`. |
+| The browser opened for an HTTP MCP server's sign-in (Windows) | The system variables and the names Windows sets for every logon (the user, the computer, the program folders), since the browser keeps its environment for what you open from it later. Its command line carries only a temporary loopback address. |
 | hrn | The system variables; what hrn passes to the agents it runs (the user, the terminal, proxies, where each agent and toolchain keeps its files, Windows' program folders, the gemini and agy project and login settings, the claude model names); its own `HRN_` settings and Git Credential Manager's `GCM_` settings; `HRN_TENANT_TOKEN` and `HRN_SERVER_URL` for knowledge search; and `CLAUDE_CODE_OAUTH_TOKEN`, the claude plan login. Only with `allow_metered`: the API keys (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`) and where claude would send a per-token key (`ANTHROPIC_BASE_URL`, the Bedrock, Vertex and Foundry addresses, regions and profiles). |
 
-Every configured `api_key_env` is removed from all of them. An `HRN_` name that looks like a
+Every configured `api_key_env` is removed from hrn, script jobs, channel plugins and the
+sign-in browser ([What it does not cover yet](#what-it-does-not-cover-yet) says where it is
+not). An `HRN_` name that looks like a
 credential (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH`) or holds an address
 (`_URL`), and a `GCM_` name that hrn would keep from its agents (one ending `_TOKEN`, `_KEY`,
 `_PAT` or `_AUTH`, or holding `SECRET`, `PASSWORD` or `PRIVATE_KEY`), does not reach
@@ -349,10 +395,20 @@ New-NetFirewallRule -DisplayName 'ada-work has no network' -Direction Outbound -
 What these rules do not hold back is listed under [What it does not cover
 yet](#what-it-does-not-cover-yet).
 
-### What it does not cover yet
+## What it does not cover yet
 
-- The gate's matching is textual: it stops plausible accidents, not a determined program. A
-  script runs with the OS permissions of the account running Ada.
+- The gate's matching is textual: it stops plausible accidents, not a determined program
+  (see [What text matching cannot stop](#what-text-matching-cannot-stop)). Without isolation
+  a script runs with the OS permissions of the account running Ada.
+- The allowlist goes by name. A provider key kept under one of the system names
+  (`api_key_env` set to `LANG`, say) is not removed for MCP servers or learning's git, nor
+  under `XDG_CONFIG_HOME` or `XDG_STATE_HOME` for the gate. In container mode the runtime
+  also gets its own variables (`DOCKER_HOST`, `DOCKER_CONFIG`, `CONTAINER_HOST` and the
+  like), and a channel manifest that names one of those as its `secret_env` is not refused.
+  Keep every key and token under a name of its own.
+- Isolation covers script jobs. Ada's own tools and its connections to model providers and
+  HTTP MCP servers run inside Ada, as you, in every mode: the read roots, the approvals and
+  each tool's own checks limit them, and the egress proxy is not in their way.
 - On Linux and macOS the account checks read permission bits, not access lists: an access-list
   entry that lets the account into your home, or lets it write the gate or the policy, is not
   seen.
@@ -407,6 +463,7 @@ yet](#what-it-does-not-cover-yet).
   only as far as it uses that proxy, which the adanext-channels plugins do; nothing on the
   computer stops a plugin that dials out itself. Without `egress`, a plugin connects directly
   (see [Chat channels](channels.md)).
-- Ada's own git commands for learning (fixed arguments, repository hooks turned off) and the
-  programs it keeps running (MCP servers, channel plugins) are started directly. They are
-  programs Ada is configured to run, not commands a chat or a job writes.
+- Ada's own git commands for learning (fixed arguments, repository hooks turned off), the
+  programs it keeps running (MCP servers, channel plugins) and the browser it opens for an
+  HTTP MCP server's sign-in are started directly. They are programs Ada is configured to run,
+  not commands a chat or a job writes.

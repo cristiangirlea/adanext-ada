@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -340,6 +341,8 @@ func (s Settings) KnowledgeReview() learn.KnowledgeReview {
 }
 
 type App struct {
+	// UnavailableMCP contains only the configured names of skipped optional servers.
+	UnavailableMCP []string
 	*loop.Loop
 	Store *memory.Store
 }
@@ -375,6 +378,9 @@ func build(s Settings, getenv func(string) string, mcpStartupTimeout time.Durati
 	if err := registry.Add(tool.WebFetch{}); err != nil {
 		return nil, err
 	}
+	if err := registry.Add(tool.ReportMissing{}); err != nil {
+		return nil, err
+	}
 	if len(s.ReadRoots) > 0 {
 		if err := registry.Add(tool.ReadFile{Roots: s.ReadRoots}); err != nil {
 			return nil, err
@@ -387,10 +393,20 @@ func build(s Settings, getenv func(string) string, mcpStartupTimeout time.Durati
 			return nil, err
 		}
 	}
+	var unavailable []string
 	for _, server := range s.MCPServers {
+		// Non-interactive startup cannot acquire a browser session.
+		if server.Optional && server.URL != "" && server.HTTPClient == nil {
+			unavailable = append(unavailable, server.Name)
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), mcpStartupTimeout)
 		err := registry.AddMCP(ctx, server)
 		cancel()
+		if server.Optional && (errors.Is(err, tool.ErrMCPUnavailable) || errors.Is(err, context.DeadlineExceeded)) {
+			unavailable = append(unavailable, server.Name)
+			continue
+		}
 		if err != nil {
 			_ = registry.Close()
 			return nil, err
@@ -424,5 +440,5 @@ func build(s Settings, getenv func(string) string, mcpStartupTimeout time.Durati
 		}
 		return store.Render(user)
 	}
-	return &App{Loop: &loop.Loop{Provider: model, Tools: registry, Model: modelName, Budget: s.Budget, Context: profile}, Store: store}, nil
+	return &App{UnavailableMCP: unavailable, Loop: &loop.Loop{Provider: model, Tools: registry, Model: modelName, Budget: s.Budget, Context: profile}, Store: store}, nil
 }

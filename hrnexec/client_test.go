@@ -30,7 +30,7 @@ func TestRunProtocol(t *testing.T) {
 			var events []Event
 			onEvent := func(e Event) {
 				events = append(events, e)
-				if scenario == "cancel" || scenario == "no_result_after_cancel" {
+				if e.Kind != EventAccepted && (scenario == "cancel" || scenario == "no_result_after_cancel") {
 					cancel()
 				}
 			}
@@ -48,8 +48,8 @@ func TestRunProtocol(t *testing.T) {
 				if err != nil || result != (Result{RunID: "run123", Status: want, Final: "finished", Backend: "fake", Model: "model", InputTokens: 11, OutputTokens: 13}) {
 					t.Fatalf("Run = %+v, %v", result, err)
 				}
-				if len(events) != 2 || events[0] != (Event{Kind: "progress", Tool: "fake-tool", Text: "progress update"}) || events[1].Kind != "error" || !strings.Contains(events[1].Text, "retrying") ||
-					scenario == "fatal" && !strings.Contains(events[1].Text, "fatal") {
+				if len(events) != 3 || events[0] != (Event{Kind: EventAccepted, Text: "run123"}) || events[1] != (Event{Kind: "progress", Tool: "fake-tool", Text: "progress update"}) || events[2].Kind != "error" || !strings.Contains(events[2].Text, "retrying") ||
+					scenario == "fatal" && !strings.Contains(events[2].Text, "fatal") {
 					t.Fatalf("events = %+v", events)
 				}
 			case "no_result_after_cancel", "no_exit_after_result":

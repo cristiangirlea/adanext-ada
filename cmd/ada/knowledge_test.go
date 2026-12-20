@@ -42,7 +42,12 @@ func init() {
 			os.Exit(2)
 		}
 		fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":%q}`+"\n", start.Attempt, firstRun)
-		fmt.Printf(`{"v":1,"seq":3,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s"}}`+"\n", start.Attempt, firstRun, os.Getenv("HRN_TEST_RUN_STATUS"), secondRun)
+		seq := 3
+		if os.Getenv("HRN_TEST_RUN_EVENTS") != "" {
+			fmt.Printf(`{"v":1,"seq":3,"type":"event","attempt_id":%q,"run_id":%q,"event":{"kind":"tool_call","tool":"shell","text":"go test ./..."}}`+"\n", start.Attempt, firstRun)
+			seq++
+		}
+		fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s"}}`+"\n", seq, start.Attempt, firstRun, os.Getenv("HRN_TEST_RUN_STATUS"), secondRun)
 		os.Exit(0)
 	}
 	if os.Args[1] != "knowledge" {
@@ -667,6 +672,34 @@ func TestKnowledgeBackoffBeyondCapIsDue(t *testing.T) {
 	}
 }
 
+// backoffReportedOnce watches several sweeps of one back-off.
+func (c *learningChat) backoffReportedOnce(t *testing.T, lines logLines) {
+	t.Helper()
+	lines.wait(t, "next knowledge review attempt")
+	done := time.After(5 * c.settings.Learning.ProposeEvery)
+	for {
+		select {
+		case line := <-lines:
+			if strings.Contains(line, "next knowledge review attempt") {
+				t.Fatalf("repeated diagnostic: %s", line)
+			}
+		case <-done:
+			return
+		}
+	}
+}
+
+func TestKnowledgeSweepFailureReportsBackoffOnce(t *testing.T) {
+	k, c := newKnowledgeServe(t)
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "fail")
+	lines := make(logLines, 32)
+	c.startLearning(lines)
+	c.backoffReportedOnce(t, lines)
+	if _, err := os.Stat(k.stamp); err != nil {
+		t.Fatal("expected the sweep to start hrn", err)
+	}
+}
+
 func TestKnowledgeManualRetryDuringSweepBackoff(t *testing.T) {
 	k, c := newKnowledgeServe(t)
 	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "fail")
@@ -681,7 +714,7 @@ func TestKnowledgeManualRetryDuringSweepBackoff(t *testing.T) {
 	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "draft")
 	lines := make(logLines, 32)
 	c.startLearning(lines)
-	lines.wait(t, "next knowledge review attempt")
+	c.backoffReportedOnce(t, lines)
 	if _, err := os.Stat(k.stamp); !os.IsNotExist(err) {
 		t.Fatal("sweep started hrn during back-off", err)
 	}

@@ -3,7 +3,9 @@
 One Go module: Ada's conversation loop, model provider layer, sessions and memory, the host for
 channel plugins (pairing, allowlists, delivery), approvals, scheduled jobs and learning
 proposals. Coding work is delegated to hrn (cristiangirlea/harness); chat apps are plugins from
-cristiangirlea/adanext-channels; commands go through cristiangirlea/adanext-exec.
+cristiangirlea/adanext-channels. Scheduled scripts run through cristiangirlea/adanext-exec and
+can run isolated, in a container or as a low-privilege account (`docs/security.md`). Issue #8
+tracks what is left: delegated hrn runs through the gate.
 
 Issue #1 is the epic and lists the slices in order; take one slice per branch. `docs/` describes
 the behaviour that is built; the open slices' issues are the design for the rest.
@@ -22,7 +24,7 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | `schedule/` | Scheduled jobs. |
 | `learn/` | Learning proposals and decisions: profile facts, project knowledge, coding skills. |
 | `hrnexec/` | Runs hrn: delegated tasks, knowledge and skill evaluations. |
-| `isolation/` | Runs work from a chat or a schedule in a container or as a low-privilege account, with the gate inside. |
+| `isolation/` | Runs scheduled script jobs in a container or as a low-privilege account, with the gate inside. |
 | `internal/` | The adanext-exec gate, the egress proxy and host rules, process trees for plugins, terminal output, strict JSON objects. |
 | `docs/` | One page per area; README links them. |
 | `.claude/hooks/` | gofmt, push and hidden-character checks; their tests run in CI. |
@@ -86,3 +88,10 @@ maintainer's machines.
   finding. No emoji, no AI attribution anywhere.
 - Tests first, seen failing. Files are LF (`.gitattributes`). Secrets are never read, printed or
   committed. Small diffs: don't restyle what you didn't change. Not sure? Ask, with one proposal.
+- **Changelog and releases.** `CHANGELOG.md` follows Keep a Changelog. A change users get has its
+  line under `## [Unreleased]`, added in one Markdown-only changelog PR after the code PRs merge
+  (one per batch; CI-, test- and internal-docs-only changes skip it). A release, only when a
+  maintainer asks, is a prep PR that moves those lines under `## [X.Y.Z] - YYYY-MM-DD`, leaves
+  Unreleased empty, updates the compare links and every place naming the version, and says "Part
+  of #N", never a closing keyword; after it merges with CI green, a maintainer tags `vX.Y.Z` on that
+  merge commit and the GitHub release notes are that section.

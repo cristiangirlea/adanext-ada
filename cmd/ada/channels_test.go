@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -57,15 +58,17 @@ func TestMain(m *testing.M) {
 				addr = os.Getenv(name)
 			}
 		}
-		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		// Longer than the test waits for it: the test may already hold a connection a shorter dial gives up on.
+		conn, err := net.DialTimeout("tcp", addr, 2*startWait)
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "fake channel:", err)
 			os.Exit(2)
 		}
-		if _, ok := os.LookupEnv("LANG"); ok {
-			os.Exit(3)
-		}
-		if _, ok := os.LookupEnv("ADA_PRIVATE_TEST"); ok {
-			os.Exit(4)
+		for i, name := range []string{"LANG", "ADA_PRIVATE_TEST"} {
+			if _, ok := os.LookupEnv(name); ok {
+				fmt.Fprintln(conn, name, "reached the plugin")
+				os.Exit(3 + i)
+			}
 		}
 		// Only a channel whose egress is set gets a proxy, never one from Ada's environment.
 		proxy, set := os.LookupEnv("ADA_CHANNEL_PROXY")
@@ -97,6 +100,12 @@ func TestMain(m *testing.M) {
 		}
 		go func() { io.Copy(os.Stdout, conn); os.Exit(0) }()
 		relay(os.Stdin, conn, p.ParseHostLineV2)
+		os.Exit(0)
+	}
+	// The fake-channel paths come first; this argument runs the real ada command with the rest.
+	if len(os.Args) > 1 && os.Args[1] == "ada-run-main" {
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+		main()
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -131,6 +140,25 @@ type fixture struct {
 	stop        context.CancelFunc
 	calls       atomic.Int32
 	blocking    chan struct{}
+	log         serveLog
+}
+
+// serveLog keeps what serve reports, such as a plugin's stderr, for a failed test to show.
+type serveLog struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *serveLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(b)
+}
+
+func (l *serveLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -168,6 +196,19 @@ func newFixture(t *testing.T) *fixture {
 		if last == "block" {
 			f.blocking <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if last == "wait, then delegate" {
+			f.blocking <- struct{}{}
+			select {
+			case <-f.release:
+			case <-r.Context().Done():
+				return
+			}
+			last = "delegate now"
+		}
+		if last == "delegate now" {
+			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"delegate_to_hrn","arguments":"{\"prompt\":\"plan\",\"dir\":\".\"}"}}]}}]}`)
 			return
 		}
 		if last == "use whole budget" {
@@ -210,7 +251,7 @@ func (f *fixture) manifest() {
 }
 func (f *fixture) start() {
 	f.startServer(func(ctx context.Context) error {
-		return run(ctx, []string{"serve", "-config", f.config}, nil, io.Discard, io.Discard)
+		return run(ctx, []string{"serve", "-config", f.config}, nil, io.Discard, &f.log)
 	})
 }
 func (f *fixture) startServer(serve func(context.Context) error) {
@@ -222,7 +263,10 @@ func (f *fixture) startServer(serve func(context.Context) error) {
 	f.t.Cleanup(func() {
 		stop()
 		select {
-		case <-done:
+		case err := <-done:
+			if f.t.Failed() {
+				f.t.Logf("serve returned %v and reported:\n%s", err, f.log.String())
+			}
 		case <-time.After(startWait):
 			f.t.Error("serve did not exit")
 		}
@@ -238,17 +282,24 @@ func (f *fixture) handshake() *p.Hello {
 	f.listener.(*net.TCPListener).SetDeadline(time.Now().Add(startWait))
 	c, err := f.listener.Accept()
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Fatalf("fake plugin did not connect: %v", err)
 	}
 	f.t.Cleanup(func() { c.Close() })
 	f.conn = c
 	f.lines = bufio.NewScanner(c)
+	accepted, left := time.Now(), strings.Count(f.log.String(), "disconnected")
+	c.SetReadDeadline(accepted.Add(eventWait))
 	if !f.lines.Scan() {
-		f.t.Fatal("missing fake plugin PID")
+		waited := time.Since(accepted).Round(time.Millisecond)
+		// Let serve report why the plugin left before the failed test cancels it.
+		for end := time.Now().Add(2 * time.Second); strings.Count(f.log.String(), "disconnected") == left && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		f.t.Fatalf("missing fake plugin PID: connection ended %v after it was accepted (read error: %v)", waited, f.lines.Err())
 	}
 	f.pid, err = strconv.Atoi(f.lines.Text())
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Fatalf("fake plugin sent %q, not its PID", f.lines.Text())
 	}
 	f.seq = 1
 	h, ok := f.frame().(*p.Hello)
@@ -842,6 +893,77 @@ func TestRestartSkipsUnpairedSender(t *testing.T) {
 	outbox, err := os.ReadFile(filepath.Join(dir, "outbox.jsonl"))
 	if err != nil || bytes.Contains(outbox, []byte("unfinished")) || f.calls.Load() != 1 {
 		t.Fatalf("unexpected replay: calls=%d, outbox=%s, err=%v", f.calls.Load(), outbox, err)
+	}
+}
+
+func TestStopDropsQueuedMessages(t *testing.T) {
+	f := newFixture(t)
+	f.manifest()
+	other := f.configureSecond()
+	f.start()
+	f.connect("echo")
+	other.connect("second")
+	f.inbound("running", "alice", "block", false)
+	f.ack("running")
+	select {
+	case <-f.blocking:
+	case <-time.After(3 * time.Second):
+		t.Fatal("turn did not start")
+	}
+	// Both senders are the same user, so these wait behind the running turn.
+	f.inbound("earlier", "alice", "delegate the fix again", false)
+	f.ack("earlier")
+	other.inbound("queued-new", "bob", "/new", false)
+	other.ack("queued-new")
+	f.inbound("stop", "alice", "/stop", false)
+	f.ack("stop")
+	if d := f.delivery(); d.Text != "Stopped. 2 waiting messages were dropped." {
+		t.Fatal(d.Text)
+	} else {
+		f.delivered(d)
+	}
+	// The stopped turn unwinds on its own worker; wait until nothing runs.
+	var barrier *p.Deliver
+	for i := 0; ; i++ {
+		id := fmt.Sprintf("barrier%d", i)
+		f.inbound(id, "alice", "/stop", false)
+		f.ack(id)
+		if barrier = f.delivery(); barrier.Text == "Nothing is running." {
+			break
+		}
+		if i == 50 {
+			t.Fatalf("still running: %q", barrier.Text)
+		}
+		f.delivered(barrier)
+		time.Sleep(20 * time.Millisecond)
+	}
+	f.shutdown()
+	// A restart replays only messages without a processed marker, then resends the undelivered reply.
+	f.start()
+	f.connect("echo")
+	other.connect("second")
+	if d := f.delivery(); d.ID != barrier.ID {
+		t.Fatalf("redelivery = %+v", d)
+	} else {
+		f.delivered(d)
+	}
+	f.inbound("after", "alice", "/stop", false)
+	f.ack("after")
+	if d := f.delivery(); d.Text != "Nothing is running." {
+		t.Fatal(d.Text)
+	}
+	f.shutdown()
+	for _, marker := range []struct{ channel, id string }{{"echo", "earlier"}, {"second", "queued-new"}} {
+		inbox, err := os.ReadFile(filepath.Join(f.dir, "channels", marker.channel, "inbox.jsonl"))
+		if err != nil || !bytes.Contains(inbox, []byte(`"processed":"`+marker.id+`"`)) {
+			t.Fatalf("missing processed marker for %s: %s, %v", marker.id, inbox, err)
+		}
+	}
+	if f.calls.Load() != 1 {
+		t.Fatalf("model calls = %d, want only the stopped turn", f.calls.Load())
+	}
+	if got, err := f.cli("sessions"); err != nil || strings.Count(strings.TrimSpace(got), "\n") != 0 {
+		t.Fatalf("a dropped /new started a session: %q %v", got, err)
 	}
 }
 

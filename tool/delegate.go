@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -13,12 +14,20 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/internal/terminal"
 	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
 )
 
 const DefaultDelegateTimeout = 30 * time.Minute
+
+const (
+	// maxRetries bounds the runs one approved delegation may start.
+	maxRetries = 2
+	// failedText bounds each piece of a failed run quoted to the user.
+	failedText = 500
+)
 
 var delegatePurposes = []string{"review", "debug", "implement", "refactor", "test", "research", "plan", "ops"}
 
@@ -38,15 +47,19 @@ func (Delegate) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "delegate_to_hrn",
 		Description: "Use this tool for any request that changes code or needs a strong coding model.",
-		InputSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"prompt":{"type":"string"},"dir":{"type":"string"},"purpose":{"type":"string","enum":%s}},"required":["prompt","dir"],"additionalProperties":false}`, purposes)),
+		InputSchema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"prompt":{"type":"string"},"dir":{"type":"string"},"purpose":{"type":"string","enum":%s},"retries":{"type":"integer","minimum":0,"maximum":%d,"description":"Start the task again this many times if a run fails or times out. Only when the user asked for retries; otherwise a failed run ends the turn with a report."}},"required":["prompt","dir"],"additionalProperties":false}`, purposes, maxRetries)),
 	}
 }
 
 func (Delegate) Effect() Effect { return DelegateEffect }
 
-func (t Delegate) EffectFor(json.RawMessage) (Effect, error) {
+func (t Delegate) EffectFor(raw json.RawMessage) (Effect, error) {
 	switch t.Mode {
 	case "readonly":
+		// Restarts need the user's word, so retries make a readonly run ask too; an invalid count is refused by Run.
+		if retries, err := retriesIn(raw); err == nil && retries > 0 {
+			return Write, nil
+		}
 		return DelegateEffect, nil
 	case "auto":
 		return Write, nil
@@ -55,11 +68,47 @@ func (t Delegate) EffectFor(json.RawMessage) (Effect, error) {
 	}
 }
 
+// delegation is one approved task and the times it may start again after a failed run.
+type delegation struct {
+	task    hrnexec.Task
+	retries int
+}
+
+func (t Delegate) delegation(raw json.RawMessage) (delegation, error) {
+	task, err := t.task(raw)
+	if err != nil {
+		return delegation{}, err
+	}
+	retries, err := retriesIn(raw)
+	if err != nil {
+		return delegation{}, err
+	}
+	return delegation{task, retries}, nil
+}
+
+// retriesIn reads the optional retries count of a delegation's input.
+func retriesIn(raw json.RawMessage) (int, error) {
+	var input struct {
+		Retries json.RawMessage `json:"retries"`
+	}
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return 0, fmt.Errorf("decode tool input: %w", err)
+	}
+	var retries int
+	if input.Retries != nil {
+		if err := json.Unmarshal(input.Retries, &retries); err != nil || retries < 0 || retries > maxRetries {
+			return 0, fmt.Errorf("retries must be a whole number from 0 to %d", maxRetries)
+		}
+	}
+	return retries, nil
+}
+
 func (t Delegate) task(raw json.RawMessage) (hrnexec.Task, error) {
 	var input struct {
 		Prompt  string          `json:"prompt"`
 		Dir     string          `json:"dir"`
 		Purpose json.RawMessage `json:"purpose"`
+		Retries json.RawMessage `json:"retries"`
 	}
 	if err := decodeInput(raw, &input); err != nil {
 		return hrnexec.Task{}, err
@@ -109,21 +158,25 @@ func (t Delegate) task(raw json.RawMessage) (hrnexec.Task, error) {
 	}, nil
 }
 
-func delegateSummary(task hrnexec.Task) string {
-	var skills string
+func delegateSummary(d delegation) string {
+	task := d.task
+	var skills, retries string
 	if task.Skills != nil {
 		skills = fmt.Sprintf(" skills=%t", *task.Skills)
 	}
-	return fmt.Sprintf("hrn exec backend=%q mode=%q dir=%q timeout=%s purpose=%q%s prompt=%q",
-		task.Backend, task.Mode, task.Dir, task.Timeout, task.Purpose, skills, task.Prompt)
+	if d.retries > 0 {
+		retries = fmt.Sprintf(" retries=%d", d.retries)
+	}
+	return fmt.Sprintf("hrn exec backend=%q mode=%q dir=%q timeout=%s purpose=%q%s prompt=%q%s",
+		task.Backend, task.Mode, task.Dir, task.Timeout, task.Purpose, skills, task.Prompt, retries)
 }
 
 func (t Delegate) Summary(raw json.RawMessage) (string, error) {
-	task, err := t.task(raw)
+	d, err := t.delegation(raw)
 	if err != nil {
 		return "", err
 	}
-	return delegateSummary(task), nil
+	return delegateSummary(d), nil
 }
 
 func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -131,28 +184,108 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 	if t.Isolation.Isolated(ctx) {
 		return "", fmt.Errorf("delegation from a chat channel or a schedule is refused while isolation.mode is %s", t.Isolation.Mode)
 	}
-	task, err := t.task(raw)
+	d, err := t.delegation(raw)
 	if err != nil {
 		return "", err
 	}
 	// Resolving the workspace again binds the launch to the directory shown before the wait.
-	if t.Mode == "auto" && ctx.Value(approvedSummaryKey{}) != delegateSummary(task) {
+	if t.Mode == "auto" && ctx.Value(approvedSummaryKey{}) != delegateSummary(d) {
 		return "", fmt.Errorf("hrn auto mode requires approval for this exact task")
 	}
-	result, err := hrnexec.Run(ctx, t.Options, task, nil)
+	if d.retries > 0 && ctx.Value(approvedSummaryKey{}) != delegateSummary(d) {
+		return "", fmt.Errorf("retries require approval for this exact task")
+	}
+	var details, reports []string
+	for range d.retries + 1 {
+		// A hold set while this call waited for approval, or between attempts, keeps hrn from starting.
+		if held := heldError(ctx, "delegate_to_hrn"); held != nil {
+			if len(details) == 0 {
+				return "", held
+			}
+			next := "Send /release, then tell me if you want me to try again."
+			if errors.Is(held, ErrHoldUnreadable) {
+				// /release cannot help when the hold itself cannot be read.
+				next = "Ada could not read the delegation hold for this chat; the error is in Ada's log."
+			}
+			return "", &RunFailed{
+				Detail: strings.Join(details, "\n\n") + "\n\nNot started again: " + held.Error(),
+				Report: "Stopped: the delegated run did not succeed, and I did not start it again because delegation is on hold.\n- " +
+					strings.Join(reports, "\n- ") + "\n" + next,
+			}
+		}
+		text, failed, err := t.attempt(ctx, d.task)
+		if err != nil {
+			if len(details) > 0 {
+				// The turn ends as canceled, but the next turn should still learn of the attempts that failed.
+				err = fmt.Errorf("%w\n\nEarlier attempts that did not succeed:\n%s", err, strings.Join(details, "\n\n"))
+			}
+			return "", err
+		}
+		if failed == nil {
+			if len(details) > 0 {
+				text = "Earlier attempts that did not succeed:\n- " + strings.Join(reports, "\n- ") + "\n\n" + text
+			}
+			return text, nil
+		}
+		details = append(details, failed.Detail)
+		reports = append(reports, failed.Report)
+	}
+	report := "Stopped: the delegated run did not succeed, and I did not start it again.\n- " + reports[0]
+	if len(reports) > 1 {
+		report = fmt.Sprintf("Stopped: the delegated task did not succeed in any of the %d attempts you allowed.\n- %s", len(reports), strings.Join(reports, "\n- "))
+	}
+	return "", &RunFailed{
+		Detail: strings.Join(details, "\n\n"),
+		Report: report + "\nTell me if you want me to try again.",
+	}
+}
+
+// attempt runs the task once. A run that did not succeed, or that hrn could
+// not start, comes back as a RunFailed; an error is a canceled turn.
+func (t Delegate) attempt(ctx context.Context, task hrnexec.Task) (string, *RunFailed, error) {
+	progress := newRunProgress(ctx, t.Options)
+	ran := ranLog{cleaner: newCleaner(t.Options)}
+	watch := progress.event()
+	result, err := hrnexec.Run(ctx, t.Options, task, func(e hrnexec.Event) {
+		ran.event(e)
+		if watch != nil {
+			watch(e)
+		}
+	})
+	progress.end(result.Status, err)
 	if err != nil {
-		return "", fmt.Errorf("delegate to hrn: %w", err)
+		if ctx.Err() != nil {
+			return "", nil, fmt.Errorf("delegate to hrn: %w", err)
+		}
+		return "", &RunFailed{
+			Detail: fmt.Sprintf("delegate to hrn: %s", err),
+			Report: "hrn could not run the task: " + ran.cleaner.quote(err.Error()),
+		}, nil
 	}
+	executed := ran.report()
 	if result.Status != "ok" {
-		return "", fmt.Errorf("hrn run %s ended with status %s: %s", result.RunID, result.Status, result.Final)
+		report := fmt.Sprintf("hrn run %s ended with status %s.", ran.cleaner.clean(result.RunID, progressTool), ran.cleaner.clean(result.Status, progressTool))
+		if len(ran.errors) > 0 {
+			report += " It reported: " + strings.Join(ran.errors, "; ") + "."
+		}
+		if final := ran.cleaner.quote(result.Final); final != "" {
+			report += " Its answer: " + final
+		} else {
+			report += " Its answer was empty."
+		}
+		detail := fmt.Sprintf("hrn run %s ended with status %s.\n", result.RunID, result.Status)
+		if len(ran.errors) > 0 {
+			detail += "Errors the run reported:\n- " + strings.Join(ran.errors, "\n- ") + "\n"
+		}
+		return "", &RunFailed{Detail: detail + executed + "\n\nThe run's answer:\n" + result.Final, Report: report}, nil
 	}
-	text := fmt.Sprintf("Status: %s\nRun ID: %s\nBackend: %s\n\n%s", result.Status, result.RunID, result.Backend, result.Final)
+	text := fmt.Sprintf("Status: %s\nRun ID: %s\nBackend: %s\n%s\n\nThe run's answer:\n%s", result.Status, result.RunID, result.Backend, executed, result.Final)
 	if t.RecordDelegation != nil {
 		user, _ := memory.UserFrom(ctx)
 		if err := t.RecordDelegation(result.RunID, user, approval.SessionFrom(ctx)); err != nil {
-			log.Printf("hrn run %s was not recorded for knowledge review: %v", result.RunID, err)
+			log.Printf("hrn run %s was not recorded for knowledge review: %s", terminal.Field(result.RunID), terminal.Field(err.Error()))
 			text += "\nThis run was not recorded for knowledge review."
 		}
 	}
-	return text, nil
+	return text, nil, nil
 }

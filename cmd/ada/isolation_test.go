@@ -20,8 +20,8 @@ import (
 )
 
 // isolateSettings adds container isolation with the fake runtime, a gate, a workspace and hrn to
-// the settings at path, and points them at a model that asks to delegate once per turn, then
-// answers with what the delegation returned. It returns the runtime.
+// the settings at path, and points them at a model that asks to delegate once per turn and
+// names a refusal it is told of. hrn's path leads nowhere. It returns the runtime.
 func isolateSettings(t *testing.T, path string) string {
 	t.Helper()
 	config := t.TempDir()
@@ -38,8 +38,6 @@ func isolateSettings(t *testing.T, path string) string {
 		switch {
 		case bytes.Contains(body, []byte("refused while isolation.mode is container")):
 			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"delegation refused"}}]}`)
-		case bytes.Contains(body, []byte("delegate to hrn:")):
-			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"delegation launched"}}]}`)
 		default:
 			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"delegate_to_hrn","arguments":%q}}]}}]}`, task)
 		}
@@ -98,8 +96,9 @@ func TestChatMayDelegateInContainerMode(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	// The user at this computer may delegate: the approval was asked and hrn was launched.
-	if !strings.Contains(diag.String(), "Ada asks to write:") || output.String() != "delegation launched\n" {
+	// The user at this computer may delegate: the approval was asked and Ada went on to start
+	// hrn, whose failed start ends the turn with a report.
+	if !strings.Contains(diag.String(), "Ada asks to write:") || !strings.Contains(output.String(), "hrn could not run the task") || strings.Contains(output.String(), "isolation.mode") {
 		t.Fatalf("chat output %q, stderr %q", output.String(), diag.String())
 	}
 }
@@ -120,6 +119,36 @@ func TestChannelTurnMayNotDelegateInContainerMode(t *testing.T) {
 	f.delivered(d)
 	if d.Text != "delegation refused" {
 		t.Fatalf("a channel turn delegated in container mode: %q", d.Text)
+	}
+}
+
+func TestScheduledPromptMayNotDelegateInContainerMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	isolateSettings(t, path)
+	// A readonly delegation needs no approval, so nothing but isolation stands before hrn.
+	var settings map[string]any
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &settings) != nil {
+		t.Fatal(err)
+	}
+	settings["hrn"].(map[string]any)["mode"] = "readonly"
+	if data, err = json.Marshal(settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run(t.Context(), append([]string{"schedule", "-config", path}, args...), strings.NewReader(""), &out, &out); err != nil {
+			t.Fatal(args, out.String(), err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	id := call("add", "-name", "edit", "-spec", "every 1m", "-prompt", "edit")
+	if out := call("run", id); !strings.Contains(out, "delegation refused") || strings.Contains(out, "hrn could not run the task") {
+		t.Fatalf("a scheduled prompt delegated in container mode: %q", out)
 	}
 }
 

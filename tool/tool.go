@@ -40,6 +40,58 @@ type ContextSummarizer interface {
 
 var ErrNoApprover = errors.New("no way to ask for approval here")
 
+// ErrRefused marks a call that was not approved: denied, expired, typed ahead, canceled, or the surface failed.
+var ErrRefused = errors.New("the user did not approve this call")
+
+type refusedError struct {
+	text string
+	err  error
+}
+
+func (e refusedError) Error() string        { return e.text }
+func (e refusedError) Is(target error) bool { return target == ErrRefused }
+func (e refusedError) Unwrap() error        { return e.err }
+
+// RunFailed is a delegated run that did not succeed. The loop ends the turn
+// with Report instead of asking the model again, so the user hears about the
+// failure before anything starts the work again.
+type RunFailed struct {
+	// Detail is the tool result the model and later turns see.
+	Detail string
+	// Report is the turn's answer to the user.
+	Report string
+}
+
+func (e *RunFailed) Error() string { return e.Detail }
+
+// ErrHeld marks a delegation the user put on hold. The turn goes on without it.
+var ErrHeld = errors.New("delegation on hold")
+
+// ErrHoldUnreadable marks a delegation held because Ada could not read the hold.
+var ErrHoldUnreadable = errors.New("delegation hold unreadable")
+
+type holdKey struct{}
+
+// WithDelegationHold makes Run refuse delegations while held reports true.
+// It is read at each call, so a hold set during a turn applies at once; an error counts as held.
+func WithDelegationHold(ctx context.Context, held func() (bool, error)) context.Context {
+	return context.WithValue(ctx, holdKey{}, held)
+}
+
+func heldError(ctx context.Context, name string) error {
+	held, _ := ctx.Value(holdKey{}).(func() (bool, error))
+	if held == nil {
+		return nil
+	}
+	switch on, err := held(); {
+	case err != nil:
+		return fmt.Errorf("%s not run: Ada could not read whether delegation is on hold in this chat, so it stays held: %w %w", name, ErrHeld, ErrHoldUnreadable)
+	case on:
+		return fmt.Errorf("%s not run: the user put delegation on hold in this chat until they send /release. Do not start this work another way: %w", name, ErrHeld)
+	}
+	return nil
+}
+
 type approvedSummaryKey struct{}
 type approvalTimeKey struct{}
 
@@ -107,6 +159,12 @@ func (r *Registry) Run(ctx context.Context, name string, input json.RawMessage) 
 		return "", fmt.Errorf("unknown tool %q", name)
 	}
 	t := r.tools[name]
+	// Checked before the call is classified, so a held delegation neither runs nor asks for approval.
+	if t.Effect() == DelegateEffect {
+		if err := heldError(ctx, name); err != nil {
+			return "", err
+		}
+	}
 	effect := t.Effect()
 	if c, ok := t.(CallEffect); ok {
 		var err error
@@ -168,18 +226,22 @@ func (r *Registry) runWithApproval(ctx context.Context, t Tool, name string, eff
 	d, askErr := approval.Decide(ctx, req)
 	if r.Recorder != nil {
 		if err := r.Recorder.Record(req, d); err != nil {
+			// A refusal stays a refusal when its record cannot be written.
+			if !d.Approved && d.Reason != "no approver" {
+				return "", refusedError{fmt.Sprintf("%s refused: %v", name, err), err}
+			}
 			return "", fmt.Errorf("%s refused: %w", name, err)
 		}
 	}
 	if !d.Approved {
 		if askErr != nil && d.Reason == "denied" {
 			// Surface diagnostics can contain the private request ID.
-			return "", fmt.Errorf("%s refused: could not read a decision from the approval surface", name)
+			return "", refusedError{text: name + " refused: could not read a decision from the approval surface"}
 		}
 		if d.Reason == "no approver" {
 			return "", fmt.Errorf("%s refused: %w", name, ErrNoApprover)
 		}
-		return "", fmt.Errorf("%s refused: approval %s", name, d.Reason)
+		return "", refusedError{text: fmt.Sprintf("%s refused: approval %s", name, d.Reason)}
 	}
 	if r.Recorder == nil {
 		return "", fmt.Errorf("%s refused: approval recorder is unavailable", name)

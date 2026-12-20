@@ -94,7 +94,8 @@ tool records the run ID, user, session and completion time in
 `learning/delegations.jsonl` only after hrn returns `ok`. Run IDs mentioned
 in messages or tool output are ineligible. If recording fails, the tool
 still returns the successful result and says the run was not recorded for
-knowledge review. The session and time filters on
+knowledge review; the warning Ada logs gives the run ID and the error as one
+line, with control characters escaped. The session and time filters on
 `ada learn propose` apply to the fact review.
 
 Configure all five project scope fields in `knowledge` and choose `claude` or
@@ -125,6 +126,7 @@ Ada names the retired run in diagnostics and marks it reviewed.
 An hrn timeout, command error, invalid report or refused draft delays the
 owner's next scheduled knowledge review. Ada saves the failure count and next
 attempt time in the owner's learning file and prints that time in diagnostics.
+`ada serve` prints each new time once, not at every sweep.
 The delay starts at two hours and doubles with each consecutive failure, up
 to 168 hours. If the saved time is more than 168 hours away, the serve sweep
 treats the review as due. The owner can run `ada learn propose` to retry
@@ -227,22 +229,37 @@ because Ada decides where the eval runs. `mcp` paths must be absolute, since
 hrn resolves them from that folder, and a top-level key may appear only once
 in any letter case.
 
-Ada prints the full proposed `SKILL.md` before committing it on `ada/skill-<lowercase ID>` in a
-temporary worktree. hrn runs a spec in the folder that holds the spec file
+Ada prints the full proposed `SKILL.md` before committing it in a temporary
+worktree, on a detached HEAD. hrn runs a spec in the folder that holds the spec file
 unless the spec names a `dir`, so Ada passes hrn a private copy of your spec
 with `dir` set to that worktree, and removes the copy afterwards. Your spec
 file is not changed. The evaluated head must match Ada's commit, and the spec
 must be unchanged when the eval ends. Ada prints the
 accepted verdict and reason, records both
 eval IDs and the spec digest, and removes the worktree. The proposal stays
-pending. Only a `better` verdict retains the candidate branch. A repeated
-measure can replace an unchanged Ada branch. A cancellation records no
-new measurement. A completed eval is journaled before Ada takes the
-learning lock to record it. Recovery saves a finished result for a pending
+pending. Only a `better` verdict keeps the candidate, on `ada/skill-<lowercase ID>`.
+A repeated measure leaves an earlier candidate branch in place while it runs:
+when the new result is saved, a `better` one moves the unchanged branch to the
+new commit and any other result removes it; a repeat that fails, is canceled
+or stops without a result keeps the earlier result and its branch, so `keep`
+still works. If the branch is checked out, or another git command holds it,
+when the result arrives, Ada keeps the new commit in its worktree, defers that
+step and retries it on the next command. A cancellation that arrives before
+the result is saved, even while that step or cleanup is deferred, records no
+new measurement, unless cleanup ran out of time while Ada was changing the
+branch: then the next command saves the result. A completed eval is
+journaled before Ada takes the learning lock to record it. If canceled while
+waiting for that lock, Ada clears the outcome under the measure lock so
+recovery only cleans up the run. If clearing the outcome fails, Ada reports
+the write error and the next command can still save the canceled result.
+Recovery saves a finished result for a pending
 proposal before removing its worktree. If removal fails or cleanup times out,
 later loads retry cleanup. The measure command prints the finished verdict and
 reason before a cleanup error. If the repository or checkout has changed and
-recovery cannot safely finish, Ada drops the journal. The CLI and serve report
+recovery cannot safely finish, Ada drops the journal. A measurement's start is
+never dated before its proposal, nor its result before its start, so a system
+clock that steps back during a measurement does not make the journal look
+unsafe. The CLI and serve report
 recovery notes whether a command, a sweep or a chat offer triggers recovery.
 
 Live eval progress treats carriage returns and newlines as line ends. Long
