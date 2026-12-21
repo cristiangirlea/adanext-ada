@@ -37,9 +37,9 @@ func TestMeasureAfterClockStepsBack(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				t.Setenv("ADA_SKILL_HELPER", "wait")
+				t.Setenv("HRN_TEST_SKILL_HELPER", "wait")
 				stamp := filepath.Join(f.dir, "ready")
-				t.Setenv("ADA_SKILL_STAMP", stamp)
+				t.Setenv("HRN_TEST_SKILL_STAMP", stamp)
 				ctx, cancel := context.WithCancel(t.Context())
 				done, finished := make(chan error, 1), make(chan struct{})
 				go func() {

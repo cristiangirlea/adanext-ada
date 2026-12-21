@@ -291,6 +291,7 @@ const pages = {
       list(jobs, (j) => [
         el("div", "title", j.name || j.id),
         el("div", "body", j.runs),
+        ...(j.hosts ? [meta("may reach " + j.hosts.join(", "))] : []),
         meta(j.enabled ? "on" : "off", j.kind, j.spec, "delivery: " + j.target, j.last_run ? "last run " + when(j.last_run) : "not run yet"),
         buttons(button(j.enabled ? "Turn off" : "Turn on", "jobs/enable", { id: j.id, enabled: !j.enabled }), risky("Remove", "jobs/remove", { id: j.id })),
       ], "No scheduled jobs."),

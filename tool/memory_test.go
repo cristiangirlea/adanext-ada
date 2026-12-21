@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	if len(os.Args) != 4 || os.Args[1] != "knowledge" || os.Args[2] != "search" || os.Getenv("ADA_TEST_TOOL_KNOWLEDGE") == "" {
+	if len(os.Args) != 4 || os.Args[1] != "knowledge" || os.Args[2] != "search" || os.Getenv("HRN_TEST_TOOL_KNOWLEDGE") == "" {
 		return
 	}
 	data, err := os.ReadFile(os.Args[3])
@@ -73,7 +73,7 @@ func TestMemoryTools(t *testing.T) {
 			t.Errorf("search_memory result lacks %q:\n%s", want, got)
 		}
 	}
-	t.Setenv("ADA_TEST_TOOL_KNOWLEDGE", "1")
+	t.Setenv("HRN_TEST_TOOL_KNOWLEDGE", "1")
 	knowledge := SearchKnowledge{Options: hrnexec.Options{HRNPath: os.Args[0]}}
 	for _, tc := range []struct{ q, want string }{{"present", "one (excerpt)  notes\nfirst\n\ntwo  manual\nsecond"}, {"absent", "no matching entries"}} {
 		raw, _ := json.Marshal(map[string]string{"query": tc.q})

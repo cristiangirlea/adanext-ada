@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
@@ -196,6 +197,37 @@ func (*deskWrite) Effect() tool.Effect     { return tool.Write }
 func (w *deskWrite) Run(context.Context, json.RawMessage) (string, error) {
 	w.ran.Add(1)
 	return "written", nil
+}
+
+// deskIsolated records whether isolation would hold the turn's work, with a mode set.
+type deskIsolated struct{ isolated, ran atomic.Bool }
+
+func (*deskIsolated) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "where"} }
+func (*deskIsolated) Effect() tool.Effect     { return tool.Read }
+func (l *deskIsolated) Run(ctx context.Context, _ json.RawMessage) (string, error) {
+	l.isolated.Store(isolation.Settings{Mode: isolation.Container, Image: "alpine"}.Isolated(ctx))
+	l.ran.Store(true)
+	return "noted", nil
+}
+
+// The desktop shares the chats' session, so isolation treats its turns as started from outside.
+func TestDeskTurnsAreIsolated(t *testing.T) {
+	where := new(deskIsolated)
+	tools := &tool.Registry{}
+	if err := tools.Add(where); err != nil {
+		t.Fatal(err)
+	}
+	f := startDesk(t, func(_ context.Context, r provider.Request) (provider.Response, error) {
+		if last := r.Messages[len(r.Messages)-1].Content[0]; last.Type == "tool_result" {
+			return says(last.Text)
+		}
+		return provider.Response{Content: []provider.Block{{Type: "tool_use", Name: "where", ID: "call", Input: json.RawMessage(`{}`)}}}, nil
+	}, tools)
+	f.say("where am I")
+	f.until("an answer", func(v DeskView) bool { return idle(v) && len(v.Messages) == 3 })
+	if !where.ran.Load() || !where.isolated.Load() {
+		t.Fatalf("ran = %v, isolated = %v", where.ran.Load(), where.isolated.Load())
+	}
 }
 
 func TestDeskApproval(t *testing.T) {

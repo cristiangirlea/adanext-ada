@@ -256,6 +256,9 @@ func (tx *transaction) recoverMeasures() error {
 }
 
 var errUnsafeMeasure = errors.New("cannot safely replay measure journal")
+
+// candidateEnv is added to the candidate commit's environment; tests pin its dates with it.
+var candidateEnv []string
 var errRetryMeasure = errors.New("measurement cleanup needs retry")
 
 func (tx *transaction) recoverMeasure(p *Proposal, data []byte) error {
@@ -708,7 +711,7 @@ func (s Store) MeasureSkill(ctx context.Context, user, id string, opts MeasureOp
 	if _, err := git(ctx, dir, "add", "--", path); err != nil {
 		return result, err
 	}
-	if _, err := gitWithEnv(ctx, dir, []string{"GIT_REFLOG_ACTION=" + op.Work}, "-c", "core.logAllRefUpdates=always", "-c", "user.name=Ada", "-c", "user.email=ada@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath="+filepath.Join(dir, filepath.FromSlash(path), "no-hooks"), "commit", "--no-verify", "-q", "-m", "Add the "+p.Skill.Name+" skill", "--", path); err != nil {
+	if _, err := gitWithEnv(ctx, dir, append([]string{"GIT_REFLOG_ACTION=" + op.Work}, candidateEnv...), "-c", "core.logAllRefUpdates=always", "-c", "user.name=Ada", "-c", "user.email=ada@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath="+filepath.Join(dir, filepath.FromSlash(path), "no-hooks"), "commit", "--no-verify", "-q", "-m", "Add the "+p.Skill.Name+" skill", "--", path); err != nil {
 		return result, err
 	}
 	entry, err := git(ctx, dir, "reflog", "show", "-1", "--format=%H%x00%gs", "HEAD")

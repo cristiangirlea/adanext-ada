@@ -127,9 +127,10 @@ Provider redirects are refused so the request stays on the configured endpoint.
   `api_key_env` variable from hrn's environment. Every hrn process Ada
   starts (delegation, knowledge search, and the knowledge and skill reviews)
   also runs without `HRN_OPERATOR_TOKEN`, so no task holds operator rights.
-  The rest of Ada's environment passes on, including `HRN_TENANT_TOKEN`,
-  `HRN_SERVER_URL` and `HRN_HOME` (replaced by `hrn.home` when that is
-  set). On Windows, delegation
+  hrn gets an allowlist, not the rest of Ada's environment: see
+  [Security](security.md#environment). `HRN_TENANT_TOKEN`, `HRN_SERVER_URL`
+  and `HRN_HOME` (replaced by `hrn.home` when that is set) pass on. On
+  Windows, delegation
   refuses to launch if a provider names `SYSTEMROOT` as its key variable.
   Protocol errors include the available stderr tail.
   While a delegated run works, Ada shows its progress: `hrn run <id> started`
@@ -284,8 +285,8 @@ With `ada serve`, [channels](channels.md) handle pairing and chat delivery,
 [scheduled jobs](schedule.md) run prompts or scripts and [learning](learning.md)
 can propose profile facts and review delegated runs for project knowledge.
 
-Channel plugins and scheduled scripts run as the account running Ada. Pairing controls who
-can talk to Ada. Tool approvals control which actions Ada may start. Neither restricts the
-operating system permissions of those programs.
-[Issue #8](https://github.com/cristiangirlea/adanext-ada/issues/8) tracks isolation through
-adanext-exec.
+Pairing controls who can talk to Ada. Tool approvals control which actions Ada may start.
+Neither restricts the operating system permissions of the programs Ada starts. Scheduled
+scripts run through adanext-exec and can run isolated, in a container or as a low-privilege
+account; channel plugins and Ada itself run as the account running Ada. See
+[Security](security.md).

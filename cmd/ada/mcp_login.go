@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/tool"
 )
 
@@ -83,11 +84,32 @@ func reportUnavailableMCP(w io.Writer, name string) {
 	fmt.Fprintf(w, "Optional MCP server %q unavailable. Its tools are disabled for this session.\n", terminalField(name))
 }
 
-func signInChatServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics io.Writer) error {
-	return prepareServers(ctx, servers, diagnostics, runtime.GOOS == "windows", mcpSignIn)
+// browserEnv are the names Windows sets for every logon; a browser this starts keeps them for
+// the programs the user opens from it later.
+var browserEnv = []string{
+	"USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH", "PUBLIC", "ALLUSERSPROFILE", "PROGRAMDATA",
+	"PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+	"OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
 }
 
-func prepareServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics io.Writer, browserSupported bool, signIn func(context.Context, string, string, func(string) error) (*http.Client, error)) error {
+// browserCommand opens start in the user's default browser on Windows.
+func browserCommand(start string, without []string) (*exec.Cmd, error) {
+	program := filepath.Join(os.Getenv("SystemRoot"), "System32", "rundll32.exe")
+	cmd := exec.Command(program, "url.dll,FileProtocolHandler", start)
+	// The browser inherits what this program gets, so no key or token goes along.
+	env, err := childenv.Build(slices.Concat(childenv.System, browserEnv), without)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = env
+	return cmd, nil
+}
+
+func signInChatServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics io.Writer, without []string) error {
+	return prepareServers(ctx, servers, diagnostics, without, runtime.GOOS == "windows", mcpSignIn)
+}
+
+func prepareServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics io.Writer, without []string, browserSupported bool, signIn func(context.Context, string, string, func(string) error) (*http.Client, error)) error {
 	ready := make([]tool.MCPConfig, 0, len(*servers))
 	for _, cfg := range *servers {
 		if err := cfg.Validate(); err != nil {
@@ -113,9 +135,8 @@ func prepareServers(ctx context.Context, servers *[]tool.MCPConfig, diagnostics 
 		}
 		open := func(start string) error {
 			// Only the disposable loopback start address reaches the command line.
-			program := filepath.Join(os.Getenv("SystemRoot"), "System32", "rundll32.exe")
-			cmd := exec.Command(program, "url.dll,FileProtocolHandler", start)
-			if err := cmd.Start(); err != nil {
+			cmd, err := browserCommand(start, without)
+			if err != nil || cmd.Start() != nil {
 				return errors.New("could not open default browser")
 			}
 			go cmd.Wait()

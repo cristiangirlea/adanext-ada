@@ -32,7 +32,7 @@ func TestAutoDelegateRequiresExactApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ADA_TEST_DELEGATE", "auto")
+	t.Setenv("HRN_TEST_DELEGATE", "auto")
 	for name, ctx := range map[string]context.Context{
 		"no approval":         t.Context(),
 		"other skill setting": context.WithValue(t.Context(), approvedSummaryKey{}, skillSummary),
@@ -40,7 +40,7 @@ func TestAutoDelegateRequiresExactApproval(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "started")
-			t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+			t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 			if _, err := d.Run(ctx, task(dir)); err == nil || !strings.Contains(err.Error(), "requires approval for this exact task") {
 				t.Errorf("Run = %v", err)
 			}
@@ -52,7 +52,7 @@ func TestAutoDelegateRequiresExactApproval(t *testing.T) {
 	// An approval without retries does not cover a run that asks for them.
 	t.Run("other retries", func(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "started")
-		t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+		t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 		plain, err := d.Summary(task(dir))
 		if err != nil {
 			t.Fatal(err)

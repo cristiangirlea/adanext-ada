@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/tool"
 )
 
@@ -183,7 +184,7 @@ func TestMCPOptionalMetadataBodyTimeout(t *testing.T) {
 		{Name: "main", URL: "https://mcp.example.invalid/mcp/main", Tools: []string{"status"}, Effect: tool.Read},
 	}
 	var log strings.Builder
-	err := prepareServers(t.Context(), &servers, &log, true, func(ctx context.Context, endpoint, _ string, _ func(string) error) (*http.Client, error) {
+	err := prepareServers(t.Context(), &servers, &log, nil, true, func(ctx context.Context, endpoint, _ string, _ func(string) error) (*http.Client, error) {
 		if strings.HasSuffix(endpoint, "/opt") {
 			c := mcpClient()
 			c.Timeout = 500 * time.Millisecond
@@ -198,5 +199,40 @@ func TestMCPOptionalMetadataBodyTimeout(t *testing.T) {
 	}
 	if err != nil || len(servers) != 1 || servers[0].Name != "main" || !strings.Contains(log.String(), "unavailable") {
 		t.Fatal("optional timeout stopped startup")
+	}
+}
+
+func TestMCPBrowserGetsNoKeys(t *testing.T) {
+	t.Setenv("ADA_TEST_BROWSER_KEY", "not-for-the-browser")
+	t.Setenv("PATH", "ada-test-path")
+	t.Setenv("USERNAME", "ada-test-user")
+	// A provider key may be kept under a name the allowlist holds.
+	t.Setenv("LANG", "ada-test-provider-key")
+	cmd, err := browserCommand("http://127.0.0.1:1/start", []string{"LANG"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Environ is what the program would start with: all of Ada's when Env is unset.
+	got := map[string]string{}
+	for _, entry := range cmd.Environ() {
+		name, value, _ := strings.Cut(entry, "=")
+		got[strings.ToUpper(name)] = value
+	}
+	if got["PATH"] != "ada-test-path" || got["USERNAME"] != "ada-test-user" {
+		t.Errorf("the browser lacks the system or logon variables")
+	}
+	for _, name := range []string{"ADA_TEST_BROWSER_KEY", "LANG"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("the browser got %s", name)
+		}
+	}
+}
+
+// A name the browser gets must be one no channel may keep its token under.
+func TestMCPBrowserNamesAreReserved(t *testing.T) {
+	for _, name := range browserEnv {
+		if !childenv.Reserved(name) {
+			t.Errorf("%s reaches the browser but a channel may name it as its secret", name)
+		}
 	}
 }

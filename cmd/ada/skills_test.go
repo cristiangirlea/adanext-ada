@@ -20,7 +20,7 @@ import (
 const cliSkillReply = `{"skill":{"name":"build-check","description":"Check a build","body":"Run the build gate."}}`
 
 func init() {
-	repo := os.Getenv("ADA_CLI_SKILL_REPO")
+	repo := os.Getenv("HRN_TEST_CLI_SKILL_REPO")
 	if repo == "" || len(os.Args) < 3 {
 		return
 	}
@@ -39,7 +39,7 @@ func init() {
 		if e != nil {
 			os.Exit(3)
 		}
-		if os.Getenv("ADA_CLI_LOCK_WORKTREE") != "" {
+		if os.Getenv("HRN_TEST_CLI_LOCK_WORKTREE") != "" {
 			if err := exec.Command("git", "worktree", "lock", ".").Run(); err != nil {
 				os.Exit(4)
 			}
@@ -64,7 +64,7 @@ func cliSkillRepo(t *testing.T) string {
 			t.Fatal(err, string(out))
 		}
 	}
-	t.Setenv("ADA_CLI_SKILL_REPO", repo)
+	t.Setenv("HRN_TEST_CLI_SKILL_REPO", repo)
 	return repo
 }
 func proposeCLISkill(t *testing.T) (*knowledgeCLI, string, string) {
@@ -148,7 +148,7 @@ func TestServeReviewsSkill(t *testing.T) {
 
 func TestSkillCLIMeasurePendingCleanup(t *testing.T) {
 	k, _, id := proposeCLISkill(t)
-	t.Setenv("ADA_CLI_LOCK_WORKTREE", "1")
+	t.Setenv("HRN_TEST_CLI_LOCK_WORKTREE", "1")
 	spec := filepath.Join(k.dir, "eval.json")
 	if err := os.WriteFile(spec, []byte(`{"skills":true,"repeats":2,"matrix":[{"backend":"claude"}]}`), 0600); err != nil {
 		t.Fatal(err)

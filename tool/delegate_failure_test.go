@@ -59,10 +59,10 @@ func TestFailedDelegationEndsTheTurn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			marker := filepath.Join(t.TempDir(), "started")
-			t.Setenv("ADA_TEST_DELEGATE", tc.mode)
-			t.Setenv("ADA_TEST_DELEGATE_STATUS", tc.status)
-			t.Setenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS", tc.events)
-			t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+			t.Setenv("HRN_TEST_DELEGATE", tc.mode)
+			t.Setenv("HRN_TEST_DELEGATE_STATUS", tc.status)
+			t.Setenv("HRN_TEST_DELEGATE_CUSTOM_EVENTS", tc.events)
+			t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 			r := new(tool.Registry)
 			if err := r.Add(tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}); err != nil {
 				t.Fatal(err)

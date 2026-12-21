@@ -31,17 +31,30 @@ it needs information it was not given.`, a `- fact` line per missing fact
 and `Add it to the job's prompt.` `ada schedule run ID` prints the notice
 and exits with an error.
 
-A script job executes the given program and arguments directly, with its
-working directory at `<data_dir>/schedule/work`. Quote arguments for your
-terminal. Ada supplies common system environment variables and excludes
-configured provider key variables. On timeout Ada kills the process tree.
-Only the local CLI can create scripts. A script runs with the OS permissions
-of the account running Ada.
+A script job runs the given program and arguments through
+[adanext-exec](https://github.com/cristiangirlea/adanext-exec), with its
+working directory at `<data_dir>/schedule/work`: the gate's policy decides
+whether it runs, the gate stops its whole process tree at the job's timeout,
+and the gate writes one audit line for it. Without the gate a script does not
+run; see [Security](security.md#commands). Quote arguments for your terminal.
+Ada supplies the system variables listed in [Security](security.md#environment) and excludes configured
+provider key variables. Only the local CLI can create scripts. A script runs
+with the OS permissions of the account running Ada, unless `isolation.mode` is
+`container`: then it runs in a container that sees only its work folder, read-only
+by default, with no network. With `isolation.mode` `user` it runs as a
+low-privilege account, with its working directory at `isolation.work`. See
+[Security](security.md#isolation).
+
+A run's status is `exit N` with the script's own exit code, `refused` when
+the policy refused it (the output names the rule), `timeout`, `canceled`, or
+`error` when the gate is missing, does not speak its protocol, or could not
+run or audit the script.
 
 ## Commands
 
     ada schedule add -name morning -spec "0 8 * * 1-5" -prompt "Summarize my open tasks" -to telegram:123
     ada schedule add -name check -spec "every 2h" -timeout 3m -script -- my-check --brief
+    ada schedule add -name fetch -spec "every 1h" -host api.example.com -script -- fetch-report
     ada schedule list
     ada schedule disable ID
     ada schedule enable ID
@@ -51,6 +64,11 @@ of the account running Ada.
 
 Use `-config FILE` after `schedule` or its subcommand. Add prints the job ID.
 Place Ada's options before `--`. Everything after it belongs to the script.
+`-host` (repeat it, at most 32) lists the hosts a script job may reach over HTTPS
+when it runs isolated with `isolation.egress` set (in user mode, together with the
+account's firewall rules, which Ada cannot check: in user mode add says so); anywhere
+else a job that lists hosts is refused. See
+[Security](security.md#isolation).
 `run ID` runs once immediately, even for a disabled job, and prints the result
 locally. It needs the same exclusive writer lock as serve or chat.
 

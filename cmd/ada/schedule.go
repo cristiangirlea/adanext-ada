@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/config"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/schedule"
 )
 
-func scheduleCommand(ctx context.Context, args []string, path string, out io.Writer) error {
+func scheduleCommand(ctx context.Context, args []string, path string, out, diagnostics io.Writer) error {
 	const usage = "usage: ada schedule add | list | remove ID | enable ID | disable ID | runs | run ID"
 	if len(args) == 0 {
 		return errors.New(usage)
@@ -36,6 +37,10 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 		flags.BoolVar(&script, "script", false, "execute argv after --")
 		flags.StringVar(&to, "to", "", "destination channel:chat")
 		flags.DurationVar(&job.Budget.Timeout, "timeout", 10*time.Minute, "job timeout")
+		flags.Func("host", "a host a script job may reach over HTTPS when isolated (repeat)", func(h string) error {
+			job.Hosts = append(job.Hosts, h)
+			return nil
+		})
 	case "runs":
 		flags.IntVar(&n, "n", 20, "maximum number of runs")
 	case "list", "remove", "enable", "disable", "run":
@@ -83,6 +88,9 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 		if err != nil {
 			return err
 		}
+		if len(job.Hosts) > 0 && s.Isolation.Mode == isolation.User {
+			fmt.Fprintln(diagnostics, "ada: in isolation.mode user only the firewall rules you set up for the account hold it to these hosts, and Ada cannot check them; see docs/security.md")
+		}
 		_, err = fmt.Fprintln(out, job.ID)
 	case "list":
 		if len(rest) != 0 {
@@ -93,7 +101,11 @@ func scheduleCommand(ctx context.Context, args []string, path string, out io.Wri
 			return err
 		}
 		for _, j := range jobs {
-			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\tenabled=%t\n", j.ID, terminalField(j.Name), j.Kind, terminalField(j.Spec), terminalField(j.Target.String()), j.Enabled); err != nil {
+			var hosts string
+			if len(j.Hosts) > 0 {
+				hosts = "\thosts=" + terminalField(strings.Join(j.Hosts, ","))
+			}
+			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\tenabled=%t%s\n", j.ID, terminalField(j.Name), j.Kind, terminalField(j.Spec), terminalField(j.Target.String()), j.Enabled, hosts); err != nil {
 				return err
 			}
 		}
@@ -140,7 +152,7 @@ func runSchedule(ctx context.Context, store schedule.Store, s config.Settings, i
 	if idx < 0 {
 		return fmt.Errorf("unknown schedule job %q", id)
 	}
-	runner := schedule.Runner{Store: store, Owner: s.Owner, History: s.HistoryMessages, WithoutEnv: s.ProviderKeyEnv()}
+	runner := schedule.Runner{Store: store, Owner: s.Owner, History: s.HistoryMessages, WithoutEnv: s.ProviderKeyEnv(), Gate: &s.Exec, Isolation: &s.Isolation}
 	if jobs[idx].Kind == "prompt" {
 		app, err := buildConversation(s)
 		if err != nil {

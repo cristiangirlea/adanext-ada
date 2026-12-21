@@ -16,8 +16,10 @@ conversations and delegate coding tasks to [hrn](https://github.com/cristiangirl
 - **Execution permissions.** Ada requires approval for tool calls it classifies as writes or sends.
   For MCP tools, Ada trusts the effect configured for the server. Delegation defaults to
   `readonly`. A delegation alone does not guarantee a separate branch or passing checks.
-  [Scheduled scripts](docs/schedule.md) run with the permissions of the account running Ada.
-  Only configure programs you trust.
+  [Scheduled scripts](docs/schedule.md) run through
+  [adanext-exec](https://github.com/cristiangirlea/adanext-exec), with the permissions of the
+  account running Ada unless you turn on [isolation](docs/security.md#isolation). Only
+  configure programs you trust.
 
 ## Status
 
@@ -56,10 +58,15 @@ once any approved retries are exhausted. `/hold` keeps Ada from delegating in a 
 `/release`. See [delegation](docs/design.md#tools-and-delegation)
 and the [changelog](CHANGELOG.md).
 
+Scheduled scripts run only through the adanext-exec gate, every program Ada starts gets an
+allowlist of environment variables, and script jobs can run isolated: in a container that
+reaches only the hosts a job lists, or as a low-privilege account. See
+[Security](docs/security.md).
+
 ### Open work
 
 - [Connect selected MCP tools over HTTP](https://github.com/cristiangirlea/adanext-ada/issues/89).
-- [Isolate work through adanext-exec](https://github.com/cristiangirlea/adanext-ada/issues/8).
+- [Run delegated hrn work through adanext-exec, and isolated](https://github.com/cristiangirlea/adanext-ada/issues/8).
 - [Bring Ada into AdaNext OS and hrn watch](https://github.com/cristiangirlea/adanext-ada/issues/9).
 
 [Issue #1](https://github.com/cristiangirlea/adanext-ada/issues/1) tracks the full plan.
@@ -163,6 +170,7 @@ I read `notes/todo.txt`.
 - [Scheduled jobs](docs/schedule.md)
 - [Desktop pages](docs/desktop.md)
 - [Learning](docs/learning.md)
+- [Security: commands and isolation](docs/security.md)
 
 Part of the AdaNext tools, with [AdaNext OS](https://github.com/cristiangirlea/adanext-os) as
 the desktop. Contributors and agents: read [AGENTS.md](AGENTS.md) first.

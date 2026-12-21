@@ -12,6 +12,7 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/tool"
 )
 
@@ -35,6 +36,32 @@ func retryInput(root string, retries int) json.RawMessage {
 	return raw
 }
 
+// Retries the user approved start nothing while isolation is on.
+func TestApprovedRetriesStartNothingWhenIsolated(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "started")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE_STATUS", "error")
+	t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
+	r := &tool.Registry{Recorder: approval.Log(t.TempDir())}
+	if err := r.Add(tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured",
+		Isolation: isolation.Settings{Mode: isolation.Container, Image: "ada-test-image", Gate: filepath.Join(root, "gate")}}); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	ctx := approval.WithApprover(t.Context(), askFunc(func(context.Context, approval.Request) (approval.Decision, error) {
+		asked++
+		return approval.Decision{Approved: true, By: "test"}, nil
+	}))
+	_, err := r.Run(ctx, "delegate_to_hrn", retryInput(root, 2))
+	if asked != 1 || err == nil || !strings.Contains(err.Error(), "isolation.mode is container") {
+		t.Fatalf("approvals %d, Run = %v", asked, err)
+	}
+	if got := startedRuns(t, marker); got != 0 {
+		t.Fatalf("runs started while isolated = %d", got)
+	}
+}
+
 func TestDelegationRetriesOnlyWhenAsked(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode string
@@ -51,10 +78,10 @@ func TestDelegationRetriesOnlyWhenAsked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			marker := filepath.Join(t.TempDir(), "started")
-			t.Setenv("ADA_TEST_DELEGATE", map[string]string{"readonly": "1", "auto": "auto"}[tc.mode])
-			t.Setenv("ADA_TEST_DELEGATE_STATUS", "error")
-			t.Setenv("ADA_TEST_DELEGATE_OK_AFTER", tc.okAfter)
-			t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+			t.Setenv("HRN_TEST_DELEGATE", map[string]string{"readonly": "1", "auto": "auto"}[tc.mode])
+			t.Setenv("HRN_TEST_DELEGATE_STATUS", "error")
+			t.Setenv("HRN_TEST_DELEGATE_OK_AFTER", tc.okAfter)
+			t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 			r, ctx, asked := retryRegistry(t, tc.mode, root, true)
 			text, err := r.Run(ctx, "delegate_to_hrn", retryInput(root, tc.retries))
 			if len(*asked) != 1 || !strings.HasSuffix((*asked)[0], fmt.Sprintf(" retries=%d", tc.retries)) {
@@ -88,9 +115,9 @@ func TestDelegationRetriesOnlyWhenAsked(t *testing.T) {
 func TestDelegationRetriesNeedApproval(t *testing.T) {
 	root := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "started")
-	t.Setenv("ADA_TEST_DELEGATE", "1")
-	t.Setenv("ADA_TEST_DELEGATE_STATUS", "error")
-	t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE_STATUS", "error")
+	t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 	// A readonly delegation with retries asks, and a denial runs nothing.
 	r, ctx, asked := retryRegistry(t, "readonly", root, false)
 	if _, err := r.Run(ctx, "delegate_to_hrn", retryInput(root, 2)); !errors.Is(err, tool.ErrRefused) || len(*asked) != 1 {
@@ -136,10 +163,10 @@ func TestDelegationCanceledDuringARetry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			marker := filepath.Join(t.TempDir(), "started")
-			t.Setenv("ADA_TEST_DELEGATE", "1")
-			t.Setenv("ADA_TEST_DELEGATE_STATUS", "error")
-			t.Setenv("ADA_TEST_DELEGATE_HANG_AFTER", tc.hangAfter)
-			t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+			t.Setenv("HRN_TEST_DELEGATE", "1")
+			t.Setenv("HRN_TEST_DELEGATE_STATUS", "error")
+			t.Setenv("HRN_TEST_DELEGATE_HANG_AFTER", tc.hangAfter)
+			t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 			r, ctx, _ := retryRegistry(t, "readonly", root, true)
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
@@ -169,11 +196,11 @@ func TestFailedRunReportIsCleaned(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("ADA_TEST_DELEGATE_TOKEN", "report-token-value-1234")
-	t.Setenv("ADA_TEST_DELEGATE", "1")
-	t.Setenv("ADA_TEST_DELEGATE_STATUS", "error")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE_STATUS", "error")
 	events, _ := json.Marshal([]map[string]any{{"kind": "error", "text": "push failed: token=abc123secret at " + filepath.Join(home, "repo") + "\nsecond line"}})
-	t.Setenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS", string(events))
-	t.Setenv("ADA_TEST_DELEGATE_FINAL", "used report-token-value-1234\n"+strings.Repeat("long answer ", 200))
+	t.Setenv("HRN_TEST_DELEGATE_CUSTOM_EVENTS", string(events))
+	t.Setenv("HRN_TEST_DELEGATE_FINAL", "used report-token-value-1234\n"+strings.Repeat("long answer ", 200))
 	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
 	input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
 	_, err := d.Run(t.Context(), input)

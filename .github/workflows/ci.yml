@@ -84,6 +84,44 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         with:
           go-version-file: go.mod
+      - name: install the pinned adanext-exec for the gate test
+        # Not on Windows: its hosted runner is elevated, and the gate refuses to run elevated.
+        if: needs.changes.outputs.code == 'true' && matrix.os != 'windows-latest'
+        # Static, so the same binary also runs inside the container test's Alpine image.
+        run: |
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@v0.1.0
+          echo "ADA_TEST_ADANEXT_EXEC=$RUNNER_TEMP/gate/adanext-exec" >> "$GITHUB_ENV"
+      - name: set up the container isolation test
+        # The hosted Ubuntu runner has a rootful Docker; Windows and macOS runners have no Linux containers.
+        if: needs.changes.outputs.code == 'true' && matrix.os == 'ubuntu-latest'
+        run: |
+          docker pull -q alpine:3.22
+          echo "ADA_TEST_CONTAINER_IMAGE=alpine:3.22" >> "$GITHUB_ENV"
+          # The first commit with "adanext-exec egress", the gate's own proxy (unreleased).
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/container-gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@6ce1f9a53925482855d2ff4f4a800fc3a83243f7
+          echo "ADA_TEST_CONTAINER_GATE=$RUNNER_TEMP/container-gate/adanext-exec" >> "$GITHUB_ENV"
+          # Ada's own egress proxy runs in a container of its own, so it must need no C library.
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/ada-linux" ./cmd/ada
+          echo "ADA_TEST_CONTAINER_PROXY=$RUNNER_TEMP/ada-linux" >> "$GITHUB_ENV"
+      - name: set up the account isolation test
+        # A second account on a throwaway runner, held by firewall rules to the proxy's port; the gate
+        # is the first build with egress, which also reads a policy root owns (unreleased).
+        if: needs.changes.outputs.code == 'true' && matrix.os != 'windows-latest'
+        run: |
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/account-gate" go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@6ce1f9a53925482855d2ff4f4a800fc3a83243f7
+          sudo bash .github/scripts/account-isolation-setup.sh "$(id -un)" ada-test-work "$RUNNER_TEMP/account-gate/adanext-exec" >> "$GITHUB_ENV"
+          sudo bash .github/scripts/account-egress-setup.sh ada-test-work 3128 >> "$GITHUB_ENV"
+      - name: set up the account isolation test on Windows
+        # A standard local account on a throwaway runner, its network blocked by a firewall rule; its
+        # password goes to the runner user's credential store.
+        if: needs.changes.outputs.code == 'true' && matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $env:GOBIN = "$env:RUNNER_TEMP\account-gate"
+          go install github.com/cristiangirlea/adanext-exec/cmd/adanext-exec@6ce1f9a53925482855d2ff4f4a800fc3a83243f7
+          if ($LASTEXITCODE) { exit 1 }
+          ./.github/scripts/account-isolation-setup.ps1 ada-test-work "$env:RUNNER_TEMP\account-gate\adanext-exec.exe"
+          ./.github/scripts/account-egress-setup.ps1 ada-test-work 3128
       - if: needs.changes.outputs.code == 'true'
         run: go vet ./...
       - if: needs.changes.outputs.code == 'true'

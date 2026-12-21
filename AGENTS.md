@@ -3,8 +3,9 @@
 One Go module: Ada's conversation loop, model provider layer, sessions and memory, the host for
 channel plugins (pairing, allowlists, delivery), approvals, scheduled jobs and learning
 proposals. Coding work is delegated to hrn (cristiangirlea/harness); chat apps are plugins from
-cristiangirlea/adanext-channels. Scheduled scripts run directly under the Ada account.
-Issue #8 tracks command isolation through cristiangirlea/adanext-exec.
+cristiangirlea/adanext-channels. Scheduled scripts run through cristiangirlea/adanext-exec and
+can run isolated, in a container or as a low-privilege account (`docs/security.md`). Issue #8
+tracks what is left: delegated hrn runs through the gate.
 
 Issue #1 is the epic and lists the slices in order; take one slice per branch. `docs/` describes
 the behaviour that is built; the open slices' issues are the design for the rest.
@@ -14,7 +15,7 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | Path | Holds |
 |---|---|
 | `doc.go` | The root package: its comment and `Version`. |
-| `cmd/ada/` | The `ada` command: chat, serve, desktop, schedule, channels, pair, unpair, profile, learn, sessions, approvals, search, version. |
+| `cmd/ada/` | The `ada` command: chat, serve, desktop, schedule, channels, pair, unpair, profile, learn, sessions, approvals, search, isolation, version. |
 | `config/` | Settings loading; builds the provider, tools, memory store and loop. |
 | `loop/`, `provider/`, `tool/` | The conversation loop, the model adapters and the tools it can call. |
 | `memory/` | Sessions, profile facts, pairing links, local search and the data-directory locks. |
@@ -24,7 +25,8 @@ the behaviour that is built; the open slices' issues are the design for the rest
 | `learn/` | Learning proposals and decisions: profile facts, project knowledge, coding skills. |
 | `desktop/` | The browser pages `ada serve` can show: sign-in, the conversation and its approvals, records and the changes the owner makes there. |
 | `hrnexec/` | Runs hrn: delegated tasks, knowledge and skill evaluations. |
-| `internal/` | Process trees for plugins, terminal output, strict JSON objects. |
+| `isolation/` | Runs scheduled script jobs in a container or as a low-privilege account, with the gate inside. |
+| `internal/` | The adanext-exec gate, the egress proxy and host rules, process trees for plugins, terminal output, strict JSON objects. |
 | `docs/` | One page per area; README links them. |
 | `.claude/hooks/` | gofmt, push and hidden-character checks; their tests run in CI. |
 | `.github/workflows/ci.yml` | CI on GitHub's hosted Ubuntu, Windows and macOS runners (public repository). |

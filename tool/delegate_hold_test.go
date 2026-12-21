@@ -17,9 +17,9 @@ func TestHoldStopsApprovedDelegations(t *testing.T) {
 	t.Run("between retries", func(t *testing.T) {
 		root := t.TempDir()
 		marker := filepath.Join(t.TempDir(), "started")
-		t.Setenv("ADA_TEST_DELEGATE", "1")
-		t.Setenv("ADA_TEST_DELEGATE_STATUS", "error")
-		t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+		t.Setenv("HRN_TEST_DELEGATE", "1")
+		t.Setenv("HRN_TEST_DELEGATE_STATUS", "error")
+		t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 		r, ctx, asked := retryRegistry(t, "readonly", root, true)
 		// The person sends /hold once the first attempt has started.
 		ctx = tool.WithDelegationHold(ctx, func() (bool, error) { return startedRuns(t, marker) > 0, nil })
@@ -43,9 +43,9 @@ func TestHoldStopsApprovedDelegations(t *testing.T) {
 	t.Run("unreadable between retries", func(t *testing.T) {
 		root := t.TempDir()
 		marker := filepath.Join(t.TempDir(), "started")
-		t.Setenv("ADA_TEST_DELEGATE", "1")
-		t.Setenv("ADA_TEST_DELEGATE_STATUS", "error")
-		t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+		t.Setenv("HRN_TEST_DELEGATE", "1")
+		t.Setenv("HRN_TEST_DELEGATE_STATUS", "error")
+		t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 		r, ctx, _ := retryRegistry(t, "readonly", root, true)
 		ctx = tool.WithDelegationHold(ctx, func() (bool, error) {
 			if startedRuns(t, marker) > 0 {
@@ -66,8 +66,8 @@ func TestHoldStopsApprovedDelegations(t *testing.T) {
 	t.Run("during approval", func(t *testing.T) {
 		root := t.TempDir()
 		marker := filepath.Join(t.TempDir(), "started")
-		t.Setenv("ADA_TEST_DELEGATE", "auto")
-		t.Setenv("ADA_TEST_DELEGATE_STARTED", marker)
+		t.Setenv("HRN_TEST_DELEGATE", "auto")
+		t.Setenv("HRN_TEST_DELEGATE_STARTED", marker)
 		r, _, _ := retryRegistry(t, "auto", root, true)
 		held := false
 		asks := 0

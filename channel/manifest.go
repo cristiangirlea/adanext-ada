@@ -12,9 +12,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
+	"github.com/cristiangirlea/adanext-ada/internal/egress"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
-	"github.com/cristiangirlea/adanext-ada/tool"
 )
+
+// ProxyEnv is the variable through which a plugin gets the proxy Ada runs for it.
+const ProxyEnv = "ADA_CHANNEL_PROXY"
 
 type Settings struct {
 	Name    string   `json:"name"`
@@ -22,6 +27,9 @@ type Settings struct {
 	Enabled bool     `json:"enabled"`
 	Allow   []string `json:"allow"`
 	Groups  bool     `json:"groups"`
+	// Egress runs the plugin through a proxy that reaches only its manifest's hosts: Ada's own
+	// (ada) or the gate's (gate). Empty lets it connect directly.
+	Egress string `json:"egress"`
 }
 
 var channelName = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
@@ -33,6 +41,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Path == "" {
 		return fmt.Errorf("channel %s requires a binary path", s.Name)
+	}
+	if s.Egress != "" && s.Egress != isolation.EgressAda && s.Egress != isolation.EgressGate {
+		return fmt.Errorf("channel %s: egress must be empty, %s or %s", s.Name, isolation.EgressAda, isolation.EgressGate)
 	}
 	for _, id := range s.Allow {
 		if !memory.ValidIdentity(id) {
@@ -74,6 +85,20 @@ func (s Settings) Manifest() (Manifest, error) {
 	if prefix := m.SecretEnv[:min(len(m.SecretEnv), 4)]; prefix == "HRN_" || runtime.GOOS == "windows" && strings.EqualFold(prefix, "HRN_") {
 		return m, fmt.Errorf("secret_env in channel.json names an hrn credential, which a plugin never receives")
 	}
+	// Ada sets the proxy itself: as a secret, the user's environment would choose it.
+	if sameSecret(m.SecretEnv, ProxyEnv) {
+		return m, fmt.Errorf("secret_env in channel.json names %s, which Ada sets itself", ProxyEnv)
+	}
+	// A name other programs receive would hand them this plugin's token as well.
+	if m.SecretEnv != "" && childenv.Reserved(m.SecretEnv) {
+		return m, fmt.Errorf("secret_env in channel.json names a variable Ada passes to other programs")
+	}
+	// The hosts are what a network limit would let the plugin reach: one that matches too much is refused now.
+	for _, h := range m.Hosts {
+		if err := egress.Check(h); err != nil {
+			return m, fmt.Errorf("hosts in channel.json: %w", err)
+		}
+	}
 	return m, nil
 }
 
@@ -84,17 +109,9 @@ func (m Manifest) environment(excluded []string) ([]string, error) {
 	if m.SecretEnv != "" && blocked(m.SecretEnv) || runtime.GOOS == "windows" && blocked("SYSTEMROOT") {
 		return nil, fmt.Errorf("channel environment conflicts with a provider key setting")
 	}
-	env := []string{}
-	names := tool.InheritedEnvNames()
+	names := childenv.System
 	if m.SecretEnv != "" {
-		names = append(names, m.SecretEnv)
+		names = append(slices.Clone(names), m.SecretEnv)
 	}
-	for _, name := range names {
-		if !blocked(name) {
-			if value, ok := os.LookupEnv(name); ok {
-				env = append(env, name+"="+value)
-			}
-		}
-	}
-	return env, nil
+	return childenv.Build(names, excluded)
 }

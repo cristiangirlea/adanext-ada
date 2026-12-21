@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func TestRunsAndApprovalsAreRecentAndTheOwners(t *testing.T) {
 	f := start(t, loopback)
 	f.signIn(f.client)
 	now := time.Now().UTC()
-	f.write("schedule/jobs.json", []schedule.Job{{ID: "job", Name: "backup", Kind: "script\u202e", Spec: "every 1h", Argv: []string{"copy"}, Budget: schedule.Budget{MaxIterations: 1, Timeout: time.Minute}, Created: now}})
+	f.write("schedule/jobs.json", []schedule.Job{{ID: "job", Name: "backup", Kind: "script\u202e", Spec: "every 1h", Argv: []string{"copy"}, Hosts: []string{"example.invalid", "b\u202e.example.invalid"}, Budget: schedule.Budget{MaxIterations: 1, Timeout: time.Minute}, Created: now}})
 	var lines strings.Builder
 	for i := range recent + 5 {
 		data, err := json.Marshal(schedule.Run{Job: "removed-job", Started: now, Finished: now, Status: "ok", Output: fmt.Sprintf("run %d\x1b[2J", i)})
@@ -107,7 +108,7 @@ func TestRunsAndApprovalsAreRecentAndTheOwners(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &jobs); status != 200 || err != nil {
 		t.Fatal(status, err, raw)
 	}
-	if len(jobs.Jobs) != 1 || jobs.Jobs[0].Kind != `script\u202e` {
+	if len(jobs.Jobs) != 1 || jobs.Jobs[0].Kind != `script\u202e` || !slices.Equal(jobs.Jobs[0].Hosts, []string{"example.invalid", `b\u202e.example.invalid`}) {
 		t.Fatalf("jobs = %+v", jobs.Jobs)
 	}
 	if len(jobs.Runs) != recent || jobs.Runs[0].Output != fmt.Sprintf(`run %d\x1b[2J`, recent+4) || jobs.Runs[0].Job != "removed-job" {

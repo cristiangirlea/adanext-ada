@@ -16,7 +16,7 @@ import (
 
 const fakeEnvSecret = "fake-env-credential-4821"
 
-// delegateEvents is what the fake hrn streams when ADA_TEST_DELEGATE_EVENTS is set.
+// delegateEvents is what the fake hrn streams when HRN_TEST_DELEGATE_EVENTS is set.
 func delegateEvents() []map[string]any {
 	return []map[string]any{
 		{"kind": "thinking", "text": "private reasoning"},
@@ -37,8 +37,8 @@ func delegateEvents() []map[string]any {
 }
 
 func TestDelegateReportsProgress(t *testing.T) {
-	t.Setenv("ADA_TEST_DELEGATE", "1")
-	t.Setenv("ADA_TEST_DELEGATE_EVENTS", "1")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE_EVENTS", "1")
 	t.Setenv("ADA_TEST_DELEGATE_TOKEN", fakeEnvSecret)
 	root := t.TempDir()
 	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
@@ -142,7 +142,7 @@ func checkHomeProgress(t *testing.T, home string, cases [][2]string) {
 	t.Helper()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("ADA_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
 	var lines, want []string
 	for _, c := range cases {
 		lines, want = append(lines, c[0]), append(want, c[1])
@@ -152,7 +152,7 @@ func checkHomeProgress(t *testing.T, home string, cases [][2]string) {
 		events = append(events, map[string]any{"kind": "tool_call", "tool": "shell", "text": line})
 	}
 	raw, _ := json.Marshal(events)
-	t.Setenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS", string(raw))
+	t.Setenv("HRN_TEST_DELEGATE_CUSTOM_EVENTS", string(raw))
 	root := t.TempDir()
 	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
 	input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
@@ -171,7 +171,7 @@ func checkHomeProgress(t *testing.T, home string, cases [][2]string) {
 }
 
 func TestDelegateReportsFailedRun(t *testing.T) {
-	t.Setenv("ADA_TEST_DELEGATE", "failed")
+	t.Setenv("HRN_TEST_DELEGATE", "failed")
 	root := t.TempDir()
 	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
 	input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
@@ -186,8 +186,8 @@ func TestDelegateReportsFailedRun(t *testing.T) {
 }
 
 func TestDelegateWithoutProgressStillRuns(t *testing.T) {
-	t.Setenv("ADA_TEST_DELEGATE", "1")
-	t.Setenv("ADA_TEST_DELEGATE_EVENTS", "1")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE_EVENTS", "1")
 	root := t.TempDir()
 	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
 	input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
@@ -203,7 +203,7 @@ func TestDelegateProgressWhenRunStops(t *testing.T) {
 		{"hang", "hrn run succeeded-run ended: canceled"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			t.Setenv("ADA_TEST_DELEGATE", tc.mode)
+			t.Setenv("HRN_TEST_DELEGATE", tc.mode)
 			root := t.TempDir()
 			d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}
 			input, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})

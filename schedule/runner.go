@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +15,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/cristiangirlea/adanext-ada/approval"
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/internal/proctree"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/provider"
@@ -29,6 +31,8 @@ type Runner struct {
 	Owner      string
 	History    int
 	WithoutEnv []string
+	Gate       *execgate.Gate
+	Isolation  *isolation.Settings
 	Deliver    func(context.Context, Target, string) error
 	Status     func(string)
 	Now        func() time.Time
@@ -238,43 +242,114 @@ func (t *outputTail) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, j.Budget.Timeout)
-	defer cancel()
-	cmd := exec.Command(j.Argv[0], j.Argv[1:]...)
-	cmd.WaitDelay = time.Second
-	cmd.Env = []string{}
-	for _, name := range tool.InheritedEnvNames() {
-		excluded := slices.ContainsFunc(r.WithoutEnv, func(key string) bool { return strings.EqualFold(key, name) })
-		if excluded {
-			if runtime.GOOS == "windows" && strings.EqualFold(name, "SYSTEMROOT") {
-				return "", "", fmt.Errorf("cannot exclude required Windows system environment")
-			}
-			continue
-		}
-		if v, ok := os.LookupEnv(name); ok {
-			cmd.Env = append(cmd.Env, name+"="+v)
-		}
+// gateGrace is how long Ada waits past a script's timeout before it kills the gate's tree itself,
+// so the gate stops the script and writes its audit line first.
+var gateGrace = 10 * time.Second
+
+// prepareAccount is replaced in tests, which have no second account to run as.
+var prepareAccount = isolation.Settings.PrepareAccount
+
+// stopGrace is how long a gate asked to stop has before Ada kills what it started.
+var stopGrace = 5 * time.Second
+
+func (r *Runner) script(ctx context.Context, j Job) (output, status string, err error) {
+	if r.Gate == nil {
+		return "", "", fmt.Errorf("script jobs run only through adanext-exec, and none is set up")
 	}
-	err := r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
-		if err := root.MkdirAll("work", 0700); err != nil {
-			return err
+	var work, state, data string
+	err = r.Store.Memory.WithScheduleFiles(func(root *os.Root) error {
+		for _, dir := range []string{"work", "gate-state"} {
+			if err := root.MkdirAll(dir, 0700); err != nil {
+				return err
+			}
 		}
 		var err error
-		cmd.Dir, err = filepath.Abs(filepath.Join(root.Name(), "work"))
+		if work, err = filepath.Abs(filepath.Join(root.Name(), "work")); err != nil {
+			return err
+		}
+		if state, err = filepath.Abs(filepath.Join(root.Name(), "gate-state")); err != nil {
+			return err
+		}
+		// The schedule's files sit in Ada's data directory.
+		data, err = filepath.Abs(filepath.Dir(root.Name()))
 		return err
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("prepare script directory: %w", err)
 	}
-	var out outputTail
-	cmd.Stdout, cmd.Stderr = &out, &out
+	gate := r.Gate
+	env, err := childenv.Build(childenv.System, r.WithoutEnv)
+	if err != nil {
+		return "", "", err
+	}
+	// Only isolated work can be held to the listed hosts; anywhere else they would mean nothing.
+	// A container job without egress is refused when its containers are prepared.
+	if len(j.Hosts) > 0 && (r.Isolation == nil || !r.Isolation.On() || r.Isolation.Mode == isolation.User && r.Isolation.Egress == "") {
+		mode := isolation.None
+		if r.Isolation != nil && r.Isolation.Mode != "" {
+			mode = r.Isolation.Mode
+		}
+		return "", "", fmt.Errorf("job %s lists hosts, and isolation.mode %s does not limit its network; it needs isolation.mode container or user with isolation.egress set", j.ID, mode)
+	}
+	// A script job always starts from a schedule, so it runs isolated whenever isolation is on.
+	var interrupt func(*os.Process) error
+	if r.Isolation != nil && r.Isolation.On() {
+		var run *isolation.Run
+		var perr error
+		if r.Isolation.Mode == isolation.User {
+			// The account must reach none of Ada's data, so its work folder is the setting's own.
+			if run, perr = prepareAccount(*r.Isolation, *r.Gate, []string{data}, r.WithoutEnv); perr == nil {
+				work, interrupt = run.Work, run.Interrupt
+				// The account reaches the listed hosts through a proxy on loopback, and nothing else
+				// only by the firewall rules the user set up.
+				perr = run.HoldTo(*r.Isolation, *r.Gate, state, r.WithoutEnv, j.Hosts)
+			}
+		} else {
+			run, perr = r.Isolation.Prepare(*r.Gate, work, state, r.WithoutEnv, j.Hosts)
+		}
+		if perr != nil {
+			return "", "", perr
+		}
+		defer func() {
+			// A container that outlived the run, or audit lines that could not be kept, are reported.
+			rerr := run.Remove()
+			if run.Notes != "" && err == nil {
+				output = tail(output + "\n" + run.Notes)
+			}
+			if rerr != nil {
+				r.log(fmt.Sprintf("schedule: job %s: %v", j.ID, rerr))
+				if err != nil {
+					// The caller reports err in place of the output.
+					err = errors.Join(err, rerr)
+				} else {
+					output += "\n" + rerr.Error()
+				}
+			}
+		}()
+		gate, env = &run.Gate, run.Env
+	}
+	if err := gate.Check(ctx, env); err != nil {
+		return "", "", err
+	}
+	cmd, err := gate.Command(j.Argv, env, execgate.Options{Session: "schedule:" + j.ID, Timeout: j.Budget.Timeout})
+	if err != nil {
+		return "", "", err
+	}
+	cmd.WaitDelay = time.Second
+	cmd.Dir = work
+	ctx, cancel := context.WithTimeout(ctx, j.Budget.Timeout+gateGrace)
+	defer cancel()
+	var mu sync.Mutex
+	var out, stderr outputTail
+	cmd.Stdout = lockedWriter{&mu, &out}
+	cmd.Stderr = lockedWriter{&mu, io.MultiWriter(&out, &stderr)}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
+	started := time.Now()
 	kill, release, err := proctree.Start(cmd)
 	if err != nil {
-		return "", "", fmt.Errorf("start script: %w", err)
+		return "", "", fmt.Errorf("start adanext-exec: %w", err)
 	}
 	defer release()
 	done := make(chan error, 1)
@@ -283,9 +358,22 @@ func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
 	case err = <-done:
 		kill()
 	case <-ctx.Done():
+		gone := false
+		if interrupt != nil && interrupt(cmd.Process) == nil {
+			// The gate stops a tree Ada cannot signal; killing first would leave it running.
+			select {
+			case <-done:
+				gone = true
+			case <-time.After(stopGrace):
+			}
+		}
 		kill()
-		<-done
+		if !gone {
+			<-done
+		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return tail(string(out)), "timeout", nil
 	}
@@ -294,7 +382,27 @@ func (r *Runner) script(ctx context.Context, j Job) (string, string, error) {
 	}
 	var exited *exec.ExitError
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) && !errors.As(err, &exited) {
-		return "", "", fmt.Errorf("wait for script: %w", err)
+		return "", "", fmt.Errorf("wait for adanext-exec: %w", err)
 	}
-	return tail(string(out)), fmt.Sprintf("exit %d", cmd.ProcessState.ExitCode()), nil
+	code := cmd.ProcessState.ExitCode()
+	switch outcome, message := execgate.Judge(code, string(stderr), time.Since(started) >= j.Budget.Timeout); outcome {
+	case execgate.Refused, execgate.TimedOut:
+		return tail(string(out)), string(outcome), nil
+	case execgate.NotRun:
+		return "", "", fmt.Errorf("adanext-exec did not run the script: %s", message)
+	case execgate.After:
+		return "", "", fmt.Errorf("the script ran, but adanext-exec failed after it: %s", message)
+	}
+	return tail(string(out)), fmt.Sprintf("exit %d", code), nil
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

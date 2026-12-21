@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/provider"
 	"github.com/cristiangirlea/adanext-ada/tool"
@@ -32,7 +33,7 @@ func (p codingProvider) Complete(_ context.Context, req provider.Request) (provi
 }
 
 func TestCodingDelegation(t *testing.T) {
-	t.Setenv("ADA_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
 	root := t.TempDir()
 	r := new(tool.Registry)
 	if err := r.Add(tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: os.Args[0]}, Mode: "readonly", Backend: "configured"}); err != nil {
@@ -45,7 +46,7 @@ func TestCodingDelegation(t *testing.T) {
 			case "mode", "backend":
 				input[override] = "override"
 			case "failed":
-				t.Setenv("ADA_TEST_DELEGATE", "failed")
+				t.Setenv("HRN_TEST_DELEGATE", "failed")
 			}
 			raw, _ := json.Marshal(input)
 			l := loop.Loop{Provider: codingProvider{raw}, Tools: r}
@@ -77,14 +78,14 @@ func TestCodingDelegation(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv("ADA_TEST_DELEGATE") != "" {
+	if os.Getenv("HRN_TEST_DELEGATE") != "" {
 		runDelegateHelper()
 	}
 	os.Exit(m.Run())
 }
 
 func runDelegateHelper() {
-	if marker := os.Getenv("ADA_TEST_DELEGATE_STARTED"); marker != "" {
+	if marker := os.Getenv("HRN_TEST_DELEGATE_STARTED"); marker != "" {
 		// One line per start, so a test can count the runs.
 		f, err := os.OpenFile(marker, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if err == nil {
@@ -106,7 +107,7 @@ func runDelegateHelper() {
 		Task      map[string]string
 	}
 	mode := "readonly"
-	if os.Getenv("ADA_TEST_DELEGATE") == "auto" {
+	if os.Getenv("HRN_TEST_DELEGATE") == "auto" {
 		mode = "auto"
 	}
 	if json.Unmarshal(scanner.Bytes(), &start) != nil || start.Task["mode"] != mode ||
@@ -115,8 +116,8 @@ func runDelegateHelper() {
 		fmt.Fprintln(os.Stderr, "unexpected delegation task")
 		os.Exit(2)
 	}
-	behaviour := os.Getenv("ADA_TEST_DELEGATE")
-	if after := os.Getenv("ADA_TEST_DELEGATE_HANG_AFTER"); after != "" && startsBefore() == after {
+	behaviour := os.Getenv("HRN_TEST_DELEGATE")
+	if after := os.Getenv("HRN_TEST_DELEGATE_HANG_AFTER"); after != "" && startsBefore() == after {
 		behaviour = "hang"
 	}
 	switch behaviour {
@@ -133,17 +134,17 @@ func runDelegateHelper() {
 		os.Exit(0)
 	}
 	runID := "succeeded-run"
-	if id := os.Getenv("ADA_TEST_DELEGATE_RUN_ID"); id != "" {
+	if id := os.Getenv("HRN_TEST_DELEGATE_RUN_ID"); id != "" {
 		runID = id
 	}
 	quotedRunID, _ := json.Marshal(runID)
 	fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":%s}`+"\n", start.AttemptID, quotedRunID)
 	seq := 3
 	events := []map[string]any(nil)
-	if os.Getenv("ADA_TEST_DELEGATE_EVENTS") != "" {
+	if os.Getenv("HRN_TEST_DELEGATE_EVENTS") != "" {
 		events = delegateEvents()
 	}
-	if custom := os.Getenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS"); custom != "" {
+	if custom := os.Getenv("HRN_TEST_DELEGATE_CUSTOM_EVENTS"); custom != "" {
 		if err := json.Unmarshal([]byte(custom), &events); err != nil {
 			panic(err)
 		}
@@ -156,19 +157,19 @@ func runDelegateHelper() {
 		}
 	}
 	status := "ok"
-	if os.Getenv("ADA_TEST_DELEGATE") == "failed" {
+	if os.Getenv("HRN_TEST_DELEGATE") == "failed" {
 		status = "failed"
 	}
-	if custom := os.Getenv("ADA_TEST_DELEGATE_STATUS"); custom != "" {
+	if custom := os.Getenv("HRN_TEST_DELEGATE_STATUS"); custom != "" {
 		status = custom
 	}
-	if after := os.Getenv("ADA_TEST_DELEGATE_OK_AFTER"); after != "" {
+	if after := os.Getenv("HRN_TEST_DELEGATE_OK_AFTER"); after != "" {
 		if startsBefore() == after {
 			status = "ok"
 		}
 	}
 	final := "readonly code analysis"
-	if custom := os.Getenv("ADA_TEST_DELEGATE_FINAL"); custom != "" {
+	if custom := os.Getenv("HRN_TEST_DELEGATE_FINAL"); custom != "" {
 		final = custom
 	}
 	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%s,"result":{"status":%q,"backend":"configured","final":%s}}`+"\n", seq, start.AttemptID, quotedRunID, status, mustJSON(final))
@@ -177,7 +178,7 @@ func runDelegateHelper() {
 
 // startsBefore counts the fake hrn runs started before this one.
 func startsBefore() string {
-	data, err := os.ReadFile(os.Getenv("ADA_TEST_DELEGATE_STARTED"))
+	data, err := os.ReadFile(os.Getenv("HRN_TEST_DELEGATE_STARTED"))
 	if err != nil {
 		return ""
 	}
@@ -230,6 +231,30 @@ func TestDelegateRequiresConfiguredBackend(t *testing.T) {
 	input, _ := json.Marshal(map[string]string{"prompt": "review", "dir": root, "purpose": "review"})
 	if _, err := d.Run(t.Context(), input); err == nil || !strings.Contains(err.Error(), "hrn.backend is required") {
 		t.Fatalf("Run = %v", err)
+	}
+}
+
+func TestDelegateRefusedFromOutsideWhenIsolated(t *testing.T) {
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	root := t.TempDir()
+	raw, _ := json.Marshal(map[string]string{"prompt": "change the code", "dir": root, "purpose": "implement"})
+	d := tool.Delegate{Roots: []string{root}, Options: hrnexec.Options{HRNPath: filepath.Join(t.TempDir(), "must-not-start")}, Mode: "readonly", Backend: "configured",
+		Isolation: isolation.Settings{Mode: isolation.Container, Image: "ada-test-image", Gate: filepath.Join(root, "gate")}}
+	if _, err := d.Run(t.Context(), raw); err == nil || !strings.Contains(err.Error(), "isolation.mode is container") {
+		t.Fatalf("a chat or schedule delegation ran while isolated: %v", err)
+	}
+	account := d
+	account.Isolation = isolation.Settings{Mode: isolation.User, Account: "ada-work", Work: root}
+	if _, err := account.Run(t.Context(), raw); err == nil || !strings.Contains(err.Error(), "isolation.mode is user") {
+		t.Fatalf("a chat or schedule delegation ran while the account mode is on: %v", err)
+	}
+	d.Options.HRNPath = os.Args[0]
+	if got, err := d.Run(isolation.WithLocal(t.Context()), raw); err != nil || !strings.Contains(got, "succeeded-run") {
+		t.Fatalf("a local delegation = %q, %v", got, err)
+	}
+	d.Isolation.Mode = isolation.None
+	if got, err := d.Run(t.Context(), raw); err != nil || !strings.Contains(got, "succeeded-run") {
+		t.Fatalf("without isolation = %q, %v", got, err)
 	}
 }
 
@@ -291,11 +316,11 @@ func TestDelegateResultSaysWhatRan(t *testing.T) {
 			[]string{"ended with status failed", "- failed or refused: go test ./..."}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("ADA_TEST_DELEGATE", "1")
+			t.Setenv("HRN_TEST_DELEGATE", "1")
 			if tc.status != "" {
-				t.Setenv("ADA_TEST_DELEGATE", tc.status)
+				t.Setenv("HRN_TEST_DELEGATE", tc.status)
 			}
-			t.Setenv("ADA_TEST_DELEGATE_CUSTOM_EVENTS", tc.events)
+			t.Setenv("HRN_TEST_DELEGATE_CUSTOM_EVENTS", tc.events)
 			text, err := d.Run(t.Context(), input)
 			if tc.status != "" {
 				if err == nil {

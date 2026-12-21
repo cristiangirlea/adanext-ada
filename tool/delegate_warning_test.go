@@ -17,8 +17,8 @@ import (
 func TestDelegationWarningPrintsOneEscapedLine(t *testing.T) {
 	const rlo = "\xe2\x80\xae" // U+202E, written as UTF-8 bytes so the source stays plain ASCII
 	const bs = `\`
-	t.Setenv("ADA_TEST_DELEGATE", "1")
-	t.Setenv("ADA_TEST_DELEGATE_RUN_ID", "run\x1b[2J"+rlo+"\nfake")
+	t.Setenv("HRN_TEST_DELEGATE", "1")
+	t.Setenv("HRN_TEST_DELEGATE_RUN_ID", "run\x1b[2J"+rlo+"\nfake")
 	root := t.TempDir()
 	record := func(string, string, string) error { return errors.New("bad\x1b]0;t\x07\nrecord") }
 	r := new(tool.Registry)

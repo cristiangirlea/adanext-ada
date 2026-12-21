@@ -23,10 +23,11 @@ type remeasure struct {
 	cancel context.CancelFunc
 }
 
+// setCandidateDate pins the dates of Ada's candidate commits: git gets no GIT_ variable from Ada's environment.
 func setCandidateDate(t *testing.T, date string) {
 	t.Helper()
-	t.Setenv("GIT_AUTHOR_DATE", date)
-	t.Setenv("GIT_COMMITTER_DATE", date)
+	candidateEnv = []string{"GIT_AUTHOR_DATE=" + date, "GIT_COMMITTER_DATE=" + date}
+	t.Cleanup(func() { candidateEnv = nil })
 }
 
 func measureBetter(t *testing.T, f *skillFixture, sameCommit bool) *remeasure {
@@ -51,10 +52,10 @@ func measureBetter(t *testing.T, f *skillFixture, sameCommit bool) *remeasure {
 // start runs the repeat until its eval waits, then checks it left the earlier candidate alone.
 func (r *remeasure) start(t *testing.T, sameCommit bool, then string) {
 	t.Helper()
-	t.Setenv("ADA_SKILL_HELPER", "wait")
-	t.Setenv("ADA_SKILL_WAIT_THEN", then)
+	t.Setenv("HRN_TEST_SKILL_HELPER", "wait")
+	t.Setenv("HRN_TEST_SKILL_WAIT_THEN", then)
 	r.stamp = filepath.Join(r.f.dir, "ready")
-	t.Setenv("ADA_SKILL_STAMP", r.stamp)
+	t.Setenv("HRN_TEST_SKILL_STAMP", r.stamp)
 	ctx, cancel := context.WithCancel(t.Context())
 	r.cancel = cancel
 	finished := make(chan struct{})
@@ -121,7 +122,7 @@ func TestFailedRemeasureKeepsEarlierCandidate(t *testing.T) {
 				r := measureBetter(t, f, same)
 				switch how {
 				case "failed":
-					t.Setenv("ADA_SKILL_HELPER", "error")
+					t.Setenv("HRN_TEST_SKILL_HELPER", "error")
 					if _, err := f.MeasureSkill(t.Context(), "owner", r.p.ID, f.opts); err == nil {
 						t.Fatal("failed eval accepted")
 					}
@@ -472,7 +473,7 @@ func TestMeasureWithConfiguredCommitter(t *testing.T) {
 	testGit(t, f.repo, "config", "committer.email", "someone@example.invalid")
 	testGit(t, f.repo, "config", "committer.name", "Someone")
 	r := measureBetter(t, f, false)
-	t.Setenv("ADA_SKILL_HELPER", "same")
+	t.Setenv("HRN_TEST_SKILL_HELPER", "same")
 	var notes []string
 	f.Diagnose = func(s string) { notes = append(notes, s) }
 	got, err := f.MeasureSkill(t.Context(), "owner", r.p.ID, f.opts)

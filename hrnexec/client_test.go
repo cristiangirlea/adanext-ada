@@ -20,7 +20,7 @@ import (
 func TestRunProtocol(t *testing.T) {
 	for _, scenario := range []string{"ok", "rejected", "gap", "repeat", "eof", "bad_version", "cancel", "no_result_after_cancel", "no_exit_after_result", "fatal", "fatal_eof", "wrong_attempt", "early_event"} {
 		t.Run(scenario, func(t *testing.T) {
-			t.Setenv("ADA_TEST_HRN", scenario)
+			t.Setenv("HRN_TEST_HRN", scenario)
 			timeout := 15 * time.Second
 			if scenario == "no_exit_after_result" {
 				timeout = time.Second
@@ -72,9 +72,9 @@ func TestRunProtocol(t *testing.T) {
 }
 
 func TestRunKillsProcessTree(t *testing.T) {
-	t.Setenv("ADA_TEST_HRN", "tree")
+	t.Setenv("HRN_TEST_HRN", "tree")
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	t.Setenv("ADA_TEST_HRN_PID_FILE", pidFile)
+	t.Setenv("HRN_TEST_HRN_PID_FILE", pidFile)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	_, err := Run(ctx, Options{HRNPath: os.Args[0], Grace: 100 * time.Millisecond},
@@ -108,19 +108,30 @@ func TestRunKillsProcessTree(t *testing.T) {
 }
 
 func TestRunFiltersEnvironment(t *testing.T) {
-	t.Setenv("ADA_TEST_HRN", "filtered_env")
-	t.Setenv("ADA_TEST_HRN_FIRST_KEY", "fake credential")
-	t.Setenv("ADA_TEST_HRN_SECOND_KEY", "fake credential")
-	t.Setenv("ADA_TEST_HRN_KEEP", "keep")
-	opts := Options{HRNPath: os.Args[0], WithoutEnv: []string{"ADA_TEST_HRN_FIRST_KEY", "ADA_TEST_HRN_SECOND_KEY"}}
+	t.Setenv("HRN_TEST_HRN", "filtered_env")
+	t.Setenv("HRN_TEST_FIRST_PROVIDER", "fake credential")
+	t.Setenv("HRN_TEST_SECOND_PROVIDER", "fake credential")
+	// A variable nobody named, as a channel plugin's token is, never reaches hrn.
+	t.Setenv("ADA_TEST_CHANNEL_TOKEN", "fake credential")
+	t.Setenv("HRN_WORKER_TOKEN", "fake credential")
+	t.Setenv("HRN_TEST_SETTING", "kept")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "fake login")
+	t.Setenv("ANTHROPIC_API_KEY", "fake key")
+	t.Setenv("ANTHROPIC_BASE_URL", "http://gateway.invalid")
+	opts := Options{HRNPath: os.Args[0], WithoutEnv: []string{"HRN_TEST_FIRST_PROVIDER", "HRN_TEST_SECOND_PROVIDER"}}
 	result, err := Run(t.Context(), opts, Task{Prompt: "do this", Mode: "readonly"}, nil)
 	if err != nil || result.Status != "ok" {
 		t.Fatalf("Run = %+v, %v", result, err)
 	}
+	t.Setenv("HRN_TEST_HRN", "metered_env")
+	opts.MeteredKeys = true
+	if result, err = Run(t.Context(), opts, Task{Prompt: "do this", Mode: "readonly"}, nil); err != nil || result.Status != "ok" {
+		t.Fatalf("Run with metered keys = %+v, %v", result, err)
+	}
 }
 
 func TestRunDropsOperatorToken(t *testing.T) {
-	t.Setenv("ADA_TEST_HRN", "operator_env")
+	t.Setenv("HRN_TEST_HRN", "operator_env")
 	name := "HRN_OPERATOR_TOKEN"
 	if runtime.GOOS == "windows" {
 		name = "Hrn_Operator_Token"
@@ -134,11 +145,11 @@ func TestRunDropsOperatorToken(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv("ADA_TEST_HRN") == "grandchild" {
+	if os.Getenv("HRN_TEST_HRN") == "grandchild" {
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
-	if scenario := os.Getenv("ADA_TEST_HRN"); scenario != "" {
+	if scenario := os.Getenv("HRN_TEST_HRN"); scenario != "" {
 		runHelperProcess(scenario)
 	}
 	os.Exit(m.Run())
@@ -170,10 +181,20 @@ func runHelperProcess(scenario string) {
 	}
 	switch scenario {
 	case "filtered_env":
-		_, first := os.LookupEnv("ADA_TEST_HRN_FIRST_KEY")
-		_, second := os.LookupEnv("ADA_TEST_HRN_SECOND_KEY")
-		if first || second || os.Getenv("ADA_TEST_HRN_KEEP") != "keep" {
+		_, first := os.LookupEnv("HRN_TEST_FIRST_PROVIDER")
+		_, second := os.LookupEnv("HRN_TEST_SECOND_PROVIDER")
+		_, channel := os.LookupEnv("ADA_TEST_CHANNEL_TOKEN")
+		_, worker := os.LookupEnv("HRN_WORKER_TOKEN")
+		_, metered := os.LookupEnv("ANTHROPIC_API_KEY")
+		_, gateway := os.LookupEnv("ANTHROPIC_BASE_URL")
+		metered = metered || gateway
+		if first || second || channel || worker || metered || os.Getenv("HRN_TEST_SETTING") != "kept" || os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "fake login" || os.Getenv("PATH") == "" {
 			fmt.Fprintln(os.Stderr, "unexpected hrn environment")
+			os.Exit(2)
+		}
+	case "metered_env":
+		if os.Getenv("ANTHROPIC_API_KEY") != "fake key" || os.Getenv("ANTHROPIC_BASE_URL") != "http://gateway.invalid" {
+			fmt.Fprintln(os.Stderr, "the metered key is missing")
 			os.Exit(2)
 		}
 	case "operator_env":
@@ -204,12 +225,12 @@ func runHelperProcess(scenario string) {
 		os.Exit(0)
 	case "tree":
 		child := exec.Command(os.Args[0])
-		child.Env = append(child.Environ(), "ADA_TEST_HRN=grandchild")
+		child.Env = append(child.Environ(), "HRN_TEST_HRN=grandchild")
 		if err := child.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		if err := os.WriteFile(os.Getenv("ADA_TEST_HRN_PID_FILE"), []byte(strconv.Itoa(child.Process.Pid)), 0600); err != nil {
+		if err := os.WriteFile(os.Getenv("HRN_TEST_HRN_PID_FILE"), []byte(strconv.Itoa(child.Process.Pid)), 0600); err != nil {
 			_ = child.Process.Kill()
 			os.Exit(2)
 		}

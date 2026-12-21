@@ -20,7 +20,9 @@ import (
 	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/config"
 	"github.com/cristiangirlea/adanext-ada/desktop"
+	"github.com/cristiangirlea/adanext-ada/internal/egress"
 	"github.com/cristiangirlea/adanext-ada/internal/terminal"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/memory"
 	"github.com/cristiangirlea/adanext-ada/schedule"
 	"github.com/cristiangirlea/adanext-ada/tool"
@@ -140,6 +142,20 @@ func memoryCommand(command string, args []string, settings config.Settings, stor
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == isolation.RunAsCommand {
+		// Ada as the launcher: it starts the gate as the low-privilege account and is its exit code.
+		os.Exit(isolation.RunAs(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == isolation.EgressProxyCommand {
+		// Ada as the allowlist proxy in a job's egress container, until the container is stopped.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := egress.Main(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		return
+	}
 	if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		printError(os.Stderr, err)
 		os.Exit(1)
@@ -197,7 +213,7 @@ func newServeService(settings config.Settings, conversation *config.App, diagnos
 	service := channel.Service{
 		Store: conversation.Store, Loop: conversation.Loop, Owner: settings.Owner,
 		Idle: settings.SessionIdle, History: settings.HistoryMessages,
-		WithoutEnv:   settings.ProviderKeyEnv(),
+		WithoutEnv: settings.ProviderKeyEnv(), Gate: &settings.Exec, Isolation: settings.Isolation,
 		ProposeEvery: settings.Learning.ProposeEvery, OfferTTL: settings.Learning.OfferTTL,
 		WorkspaceRoots: settings.WorkspaceRoots, Knowledge: settings.KnowledgeReview(),
 		Status: func(line string) {
@@ -207,7 +223,7 @@ func newServeService(settings config.Settings, conversation *config.App, diagnos
 		},
 	}
 	service.Decision = service.LearningStore().DecideOffer
-	service.Scheduler = &schedule.Runner{Store: schedule.Store{Memory: conversation.Store}, Loop: conversation.Loop, Owner: settings.Owner, History: settings.HistoryMessages, WithoutEnv: service.WithoutEnv, Deliver: service.Deliver, Status: service.Status}
+	service.Scheduler = &schedule.Runner{Store: schedule.Store{Memory: conversation.Store}, Loop: conversation.Loop, Owner: settings.Owner, History: settings.HistoryMessages, WithoutEnv: service.WithoutEnv, Gate: &settings.Exec, Isolation: &settings.Isolation, Deliver: service.Deliver, Status: service.Status}
 	if settings.Learning.Skills {
 		review := settings.SkillReview()
 		service.Skills = &review
@@ -220,9 +236,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		_, err := fmt.Fprintln(out, "ada", ada.Version())
 		return err
 	}
-	const usage = "usage: ada chat | serve | desktop | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | version"
+	const usage = "usage: ada chat | serve | desktop | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | isolation | version"
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if args[0] == "isolation" {
+		return isolationCommand(args[1:], in, diagnostics)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	path := flags.String("config", "", "settings file")
@@ -248,7 +267,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		return err
 	}
 	if args[0] == "schedule" {
-		return scheduleCommand(ctx, flags.Args(), *path, out)
+		return scheduleCommand(ctx, flags.Args(), *path, out, diagnostics)
 	}
 	if args[0] == "learn" {
 		return learnCommand(ctx, flags.Args(), *path, out, diagnostics)
@@ -269,7 +288,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			if err != nil {
 				description = terminalField(err.Error())
 			}
-			if _, err := fmt.Fprintf(out, "%s enabled=%t path=%q found=%t %s\n", ch.Name, ch.Enabled, ch.Path, found, description); err != nil {
+			if _, err := fmt.Fprintf(out, "%s enabled=%t path=%q found=%t egress=%q %s\n", ch.Name, ch.Enabled, ch.Path, found, ch.Egress, description); err != nil {
 				return err
 			}
 		}
@@ -301,7 +320,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		return fmt.Errorf("usage: ada chat [-config FILE] [-new | -resume ID]")
 	}
 	if args[0] == "chat" {
-		if err := signInChatServers(ctx, &settings.MCPServers, diagnostics); err != nil {
+		if err := signInChatServers(ctx, &settings.MCPServers, diagnostics, settings.ProviderKeyEnv()); err != nil {
 			return err
 		}
 	}
@@ -350,7 +369,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	if !ok {
 		return fmt.Errorf("cannot resolve CLI owner")
 	}
-	ctx = memory.WithUser(ctx, user)
+	// The user types here at this computer, so their work is not isolated.
+	ctx = isolation.WithLocal(memory.WithUser(ctx, user))
 	var session memory.Session
 	switch {
 	case resume != "":

@@ -29,11 +29,42 @@ plugin receives the common system variables used for MCP and its own declared
 secret. Configured provider key variables are excluded. A manifest whose
 `secret_env` names an hrn variable (any name starting `HRN_`, such as
 `HRN_OPERATOR_TOKEN` or `HRN_TENANT_TOKEN`; on Windows in any case) is refused
-and its plugin does not start, so no plugin is handed hrn's tokens. A plugin
-still runs as the same user as Ada; separating them belongs to the isolation
-slice. The hosts list
-documents intended network destinations. Network enforcement belongs to the
-isolation slice.
+and its plugin does not start, so no plugin is handed hrn's tokens. So is one
+whose `secret_env` names a variable Ada passes to other programs (`PATH`,
+`HOME`, a proxy, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, any `LC_`
+name; see [Security](security.md#environment)), since that program would get
+the plugin's token too. Two enabled channels whose manifests name the same
+`secret_env` both fail to start, so neither plugin gets the other's token. A plugin
+still runs as the same user as Ada (see
+[Security](security.md#what-it-does-not-cover-yet)). The hosts list
+documents intended network destinations: each entry is an exact host name or
+`*.` and a domain of at least two labels, matching exactly one label before it
+(`*.discord.gg` matches `gateway-us-east1-b.discord.gg`, not `a.b.discord.gg`).
+A manifest with any other entry is refused and its plugin does not start.
+
+A channel's `egress` setting runs its plugin through a proxy on this computer's
+loopback, started for each run of the plugin on a free port, that opens tunnels
+only to port 443 of the hosts in `channel.json`, at the public addresses their
+names resolve to:
+
+| `egress` | The proxy |
+|---|---|
+| empty (the default) | None: the plugin connects directly, as before. |
+| `ada` | Ada's own, in Ada's process. |
+| `gate` | adanext-exec's (`adanext-exec egress`, the gate in the `exec` setting), run as you, which writes a line to the gate's own audit for every tunnel. |
+
+Ada hands the plugin the proxy in `ADA_CHANNEL_PROXY`, and the plugin sends every
+connection through it. Each connection the proxy refuses shows in the status
+output (`telegram egress proxy refused "..."`), with the plugin's secret shown as
+`[redacted]`. If the proxy cannot start (no hosts in `channel.json`, no gate for
+`gate`, or a gate without `egress`), the plugin does not start; a
+proxy that ends while its plugin runs stops the plugin, which restarts with a
+new one. A manifest whose `secret_env` names `ADA_CHANNEL_PROXY` is refused.
+This needs plugins from an adanext-channels release that reads the variable;
+an older plugin ignores it and connects directly. The plugin runs as you, so
+the proxy holds it as far as it uses the proxy: a plugin that dialled out
+itself would not be stopped. A Matrix homeserver on a port other than 443
+cannot be reached through it. `ada channels` shows each channel's `egress`.
 
 Run `ada serve [-config FILE]` to start enabled plugins. Status goes to stderr.
 Only one serve or chat process can write sessions in a data directory. Ctrl-C

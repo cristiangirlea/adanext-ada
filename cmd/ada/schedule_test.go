@@ -12,13 +12,38 @@ import (
 	"time"
 
 	"github.com/cristiangirlea/adanext-ada/config"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
 	"github.com/cristiangirlea/adanext-ada/schedule"
 )
+
+// Only the user's firewall rules hold a user-mode job to its hosts, and Ada says it cannot check them.
+func TestScheduleAddInUserModeSaysTheFirewallIsUnchecked(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	gate := gatetest.Install(t, gatetest.Allow)
+	data, _ := json.Marshal(map[string]any{"data_dir": dir, "chat_provider": "unused", "exec": gate,
+		"isolation": map[string]string{"mode": "user", "account": "ada-work", "work": filepath.Join(dir, "work"), "egress": "ada"}})
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, hosts := range [][]string{{"-host", "api.example.com"}, nil} {
+		var out, diagnostics bytes.Buffer
+		args := append(append([]string{"schedule", "-config", path, "add", "-spec", "every 1m"}, hosts...), "-script", "--", "true")
+		if err := run(context.Background(), args, strings.NewReader(""), &out, &diagnostics); err != nil {
+			t.Fatal(err)
+		}
+		said := strings.Contains(diagnostics.String(), "Ada cannot check them")
+		if said != (hosts != nil) || strings.Contains(out.String(), "firewall") {
+			t.Fatalf("hosts %v: out %q, diagnostics %q", hosts, out.String(), diagnostics.String())
+		}
+	}
+}
 
 func TestScheduleCLI(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	data, _ := json.Marshal(map[string]string{"data_dir": dir, "chat_provider": "unused"})
+	gate := gatetest.Install(t, gatetest.Allow)
+	data, _ := json.Marshal(map[string]any{"data_dir": dir, "chat_provider": "unused", "exec": gate})
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +85,26 @@ func TestScheduleCLI(t *testing.T) {
 	if out := must("run", id); !strings.Contains(out, "exit 0") {
 		t.Fatal(out)
 	}
+	if args := gatetest.Args(t, gate); !strings.Contains(args, "run\n--agent\nada\n--session\nschedule:"+id) || !strings.Contains(args, "--\n"+exe) {
+		t.Fatalf("the job did not run through the gate:\n%s", args)
+	}
 	if out := must("runs", "-n", "1"); !strings.Contains(out, id) || !strings.Contains(out, "false") {
 		t.Fatal(out)
 	}
 	must("remove", id)
+	// The hosts a job may reach are listed with it; one that is not a host name is refused.
+	id = must("add", "-spec", "every 1m", "-host", "api.example.com", "-host", "*.example.net", "-script", "--", exe)
+	if out := must("list"); !strings.Contains(out, "hosts=api.example.com,*.example.net") {
+		t.Fatal(out)
+	}
+	// Run without isolation, nothing would hold the job to them: refused, not run.
+	if out, err := call("run", id); err == nil || !strings.Contains(out, "does not limit its network") {
+		t.Fatalf("a job with hosts ran unisolated: %s", out)
+	}
+	must("remove", id)
+	if _, err := call("add", "-spec", "every 1m", "-host", "*.com", "-script", "--", exe); err == nil {
+		t.Fatal("accepted *.com")
+	}
 	if out := must("list"); out != "" {
 		t.Fatal(out)
 	}
@@ -102,7 +143,7 @@ func TestChatProceedsDuringScheduledPrompt(t *testing.T) {
 	ticks <- time.Now()
 	select {
 	case <-f.blocking:
-	case <-time.After(5 * time.Second):
+	case <-time.After(eventWait):
 		t.Fatal("scheduled prompt did not enter the model")
 	}
 	f.inbound("chat", "reader", "hello", false)

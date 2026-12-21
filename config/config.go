@@ -15,6 +15,8 @@ import (
 	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/desktop"
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/internal/execgate"
+	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/learn"
 	"github.com/cristiangirlea/adanext-ada/loop"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -42,6 +44,8 @@ type Settings struct {
 	HRN             HRNSettings        `json:"-"`
 	MCPServers      []tool.MCPConfig   `json:"mcp_servers"`
 	Desktop         desktop.Settings   `json:"desktop"`
+	Exec            execgate.Gate      `json:"exec"`
+	Isolation       isolation.Settings `json:"isolation"`
 }
 
 type LearningSettings struct {
@@ -214,6 +218,16 @@ func (s Settings) validate() error {
 	if s.HRN.Mode != "" && s.HRN.Mode != "readonly" && s.HRN.Mode != "auto" {
 		return fmt.Errorf("hrn.mode must be readonly or auto")
 	}
+	// The gate starts in the script's working directory, so a relative policy would name another file.
+	if s.Exec.Policy != "" && !filepath.IsAbs(s.Exec.Policy) {
+		return fmt.Errorf("exec.policy must be an absolute path")
+	}
+	if err := s.Isolation.Validate(); err != nil {
+		return err
+	}
+	if s.Isolation.Mode == isolation.User && s.Exec.Policy == "" {
+		return fmt.Errorf("exec.policy is required with isolation.mode user")
+	}
 	if s.ApprovalTimeout < 0 {
 		return fmt.Errorf("approvals.timeout cannot be negative")
 	}
@@ -309,7 +323,7 @@ func (s Settings) ProviderKeyEnv() []string {
 }
 
 func (s Settings) hrnOptions() hrnexec.Options {
-	return hrnexec.Options{HRNPath: s.HRN.Path, HRNHome: s.HRN.Home, WithoutEnv: s.ProviderKeyEnv()}
+	return hrnexec.Options{HRNPath: s.HRN.Path, HRNHome: s.HRN.Home, WithoutEnv: s.ProviderKeyEnv(), MeteredKeys: s.AllowMetered}
 }
 
 func (s Settings) SkillReview() learn.SkillReview {
@@ -409,7 +423,7 @@ func build(s Settings, getenv func(string) string, mcpStartupTimeout time.Durati
 		if err := registry.Add(tool.Delegate{
 			RecordDelegation: (learn.Store{Memory: store}).RecordDelegation,
 			Skills:           s.HRN.Skills, Roots: s.WorkspaceRoots, Options: opts, Mode: s.HRN.Mode,
-			Timeout: s.HRN.Timeout, Backend: s.HRN.Backend,
+			Timeout: s.HRN.Timeout, Backend: s.HRN.Backend, Isolation: s.Isolation,
 		}); err != nil {
 			store.Close()
 			registry.Close()

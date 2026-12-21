@@ -23,9 +23,9 @@ import (
 )
 
 func fakeDelegatedRun(t *testing.T) {
-	t.Setenv("ADA_KNOWLEDGE_HELPER", "1")
-	t.Setenv("ADA_RUN_STATUS", "ok")
-	t.Setenv("ADA_RUN_EVENTS", "1")
+	t.Setenv("HRN_TEST_KNOWLEDGE_HELPER", "1")
+	t.Setenv("HRN_TEST_RUN_STATUS", "ok")
+	t.Setenv("HRN_TEST_RUN_EVENTS", "1")
 }
 
 func TestChatShowsDelegatedProgress(t *testing.T) {
