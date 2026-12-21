@@ -15,6 +15,7 @@ import (
 	"github.com/cristiangirlea/adanext-ada/channel"
 	"github.com/cristiangirlea/adanext-ada/desktop"
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/isolation"
 	"github.com/cristiangirlea/adanext-ada/learn"
@@ -243,6 +244,9 @@ func (s Settings) validate() error {
 			return fmt.Errorf("duplicate provider name %q", cfg.Name)
 		}
 		names[cfg.Name] = struct{}{}
+		if cfg.APIKeyEnv != "" && childenv.AlwaysPassed(cfg.APIKeyEnv) {
+			return fmt.Errorf("provider %q: api_key_env names a variable Ada passes to programs it starts even without the key; keep the key under a name of its own", cfg.Name)
+		}
 	}
 	channelNames := map[string]bool{}
 	for _, ch := range s.Channels {

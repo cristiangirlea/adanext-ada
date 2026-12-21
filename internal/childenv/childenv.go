@@ -35,6 +35,16 @@ var hrnNames = []string{
 	"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
 }
 
+// Runtime are what docker and podman read besides System; an isolated job's runtime gets them.
+var Runtime = []string{
+	"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY",
+	"CONTAINER_HOST", "CONTAINERS_CONF", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+}
+
+// Gate are passed to adanext-exec even when a command's environment leaves them out, so it finds
+// the user's policy and audit directory.
+var Gate = []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"}
+
 // hrnLogins are the credentials hrn itself needs: the claude plan login and the knowledge service.
 var hrnLogins = []string{"CLAUDE_CODE_OAUTH_TOKEN", "HRN_TENANT_TOKEN", "HRN_SERVER_URL"}
 
@@ -122,11 +132,17 @@ func HRN(without []string, apiKeys bool) ([]string, error) {
 	})
 }
 
+// AlwaysPassed reports whether some program Ada starts gets name even when told to leave it out,
+// so a key kept under it would reach that program. Names compare without case on every system.
+func AlwaysPassed(name string) bool {
+	return slices.ContainsFunc(slices.Concat(System, Gate), func(n string) bool { return strings.EqualFold(n, name) })
+}
+
 // Reserved reports whether name is passed to a program other than a channel plugin, so a plugin's
 // secret under that name would reach it too.
 func Reserved(name string) bool {
 	upper := strings.ToUpper(name)
-	for _, list := range [][]string{System, hrnNames, hrnLogins, meteredKeys} {
+	for _, list := range [][]string{System, hrnNames, hrnLogins, meteredKeys, Runtime} {
 		if slices.ContainsFunc(list, func(n string) bool { return strings.EqualFold(n, upper) }) {
 			return true
 		}

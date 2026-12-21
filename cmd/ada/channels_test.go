@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristiangirlea/adanext-ada/config"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate/gatetest"
 	"github.com/cristiangirlea/adanext-ada/isolation/isolationtest"
 	"github.com/cristiangirlea/adanext-ada/memory"
@@ -64,11 +65,15 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "fake channel:", err)
 			os.Exit(2)
 		}
-		for i, name := range []string{"LANG", "ADA_PRIVATE_TEST"} {
+		for i, name := range []string{"ADA_TEST_PROVIDER_KEY", "ADA_PRIVATE_TEST"} {
 			if _, ok := os.LookupEnv(name); ok {
 				fmt.Fprintln(conn, name, "reached the plugin")
 				os.Exit(3 + i)
 			}
+		}
+		if os.Getenv("LANG") == langKey {
+			fmt.Fprintln(conn, "a key kept under LANG reached the plugin")
+			os.Exit(3)
 		}
 		// Only a channel whose egress is set gets a proxy, never one from Ada's environment.
 		proxy, set := os.LookupEnv("ADA_CHANNEL_PROXY")
@@ -173,8 +178,8 @@ func newFixture(t *testing.T) *fixture {
 	t.Setenv("ADA_FAKE_SERVICE", f.listener.Addr().String())
 	// A gate's proxy writes into the user's audit folder: the test's own, never the real one.
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	// LANG would normally be inherited. Configuring it as the provider key must exclude it.
-	t.Setenv("LANG", "test marker")
+	// The provider key in the fixture's settings.
+	t.Setenv("ADA_TEST_PROVIDER_KEY", "test marker")
 	t.Setenv("ADA_PRIVATE_TEST", "unrelated")
 	t.Setenv("ADA_CHANNEL_PROXY", "http://127.0.0.1:9")
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -233,7 +238,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("copy executable: %v %v", err, e)
 	}
 	f.config = filepath.Join(f.dir, "settings.json")
-	settings := map[string]any{"channels": []map[string]any{{"name": "echo", "enabled": true, "path": exe}}, "data_dir": f.dir, "chat_provider": "fake", "providers": []map[string]string{{"kind": "openai", "name": "fake", "base_url": model.URL, "model": "fake", "api_key_env": "LANG"}}}
+	settings := map[string]any{"channels": []map[string]any{{"name": "echo", "enabled": true, "path": exe}}, "data_dir": f.dir, "chat_provider": "fake", "providers": []map[string]string{{"kind": "openai", "name": "fake", "base_url": model.URL, "model": "fake", "api_key_env": "ADA_TEST_PROVIDER_KEY"}}}
 	b, err := json.Marshal(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +248,11 @@ func newFixture(t *testing.T) *fixture {
 	}
 	return f
 }
+
+// langKey in LANG stands for a key kept under a system name: settings refuse that, but a service
+// told to leave LANG out must still keep it from the plugin.
+const langKey = "ada-test-key-under-lang"
+
 func (f *fixture) manifest() {
 	f.t.Helper()
 	if err := os.WriteFile(filepath.Join(f.dir, "channel.json"), []byte(`{"name":"echo","label":"Echo","secret_env":"ADA_FAKE_SERVICE","hosts":["chat.example"]}`), 0600); err != nil {
@@ -1251,5 +1261,22 @@ func TestLiveMessageReusingStoredInboundIDReachesModel(t *testing.T) {
 	f.shutdown()
 	if got := f.calls.Load(); got != 2 {
 		t.Fatalf("provider calls = %d, want 2: a live message must never get a stored answer", got)
+	}
+}
+
+// Serve leaves every configured provider key out of the programs it starts, scheduled jobs included.
+func TestServeLeavesProviderKeysOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"providers":[{"name":"local","kind":"openai","base_url":"http://localhost","model":"m","api_key_env":"ADA_TEST_KEY_ONE"},{"name":"other","api_key_env":"ADA_TEST_KEY_TWO"}],"chat_provider":"local"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newServeService(settings, &config.App{}, io.Discard)
+	want := []string{"ADA_TEST_KEY_ONE", "ADA_TEST_KEY_TWO"}
+	if !slices.Equal(s.WithoutEnv, want) || !slices.Equal(s.Scheduler.WithoutEnv, want) {
+		t.Fatalf("service leaves out %q, scheduler %q", s.WithoutEnv, s.Scheduler.WithoutEnv)
 	}
 }

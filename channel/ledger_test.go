@@ -179,7 +179,7 @@ func TestManifestChecksItsHosts(t *testing.T) {
 
 func TestManifestRefusesNamesOtherProgramsGet(t *testing.T) {
 	ch := Settings{Name: "echo", Path: filepath.Join(t.TempDir(), "bin")}
-	for _, name := range []string{"PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "LC_CTYPE"} {
+	for _, name := range []string{"PATH", "HOME", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "LC_CTYPE", "DOCKER_HOST"} {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(ch.Path), "channel.json"), []byte(`{"name":"echo","secret_env":"`+name+`"}`), 0600); err != nil {
 			t.Fatal(err)
 		}

@@ -68,6 +68,7 @@ func TestChannelApprovalButtons(t *testing.T) {
 			if err := registry.Add(write); err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv("LANG", langKey)
 			s := channel.Service{WithoutEnv: []string{"LANG"}, Store: store, Loop: &loop.Loop{Provider: requestWrite{}, Tools: registry}, Owner: "owner", Idle: time.Hour, History: 40}
 			var learningActions atomic.Int32
 			s.Decision = func(string, learn.ButtonPress) (bool, error) { learningActions.Add(1); return false, nil }
