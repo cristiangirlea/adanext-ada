@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/cristiangirlea/adanext-ada/internal/childenv"
 )
 
 // Protocol is the adanext-exec protocol version Ada speaks.
@@ -37,10 +39,6 @@ type Options struct {
 	Session string
 	Timeout time.Duration
 }
-
-// gateEnv are passed to the gate even when the command's environment leaves them out, so it finds
-// the user's policy and audit directory.
-var gateEnv = []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"}
 
 // Binary returns the gate's absolute path on this computer.
 func (g Gate) Binary() (string, error) {
@@ -164,7 +162,7 @@ func (g Gate) env(env []string) []string {
 
 func withGateEnv(env []string) []string {
 	env = append([]string{}, env...)
-	for _, name := range gateEnv {
+	for _, name := range childenv.Gate {
 		if v, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+v)
 		}

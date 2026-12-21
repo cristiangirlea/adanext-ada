@@ -85,8 +85,31 @@ func TestHRN(t *testing.T) {
 	}
 }
 
+func TestAlwaysPassed(t *testing.T) {
+	for _, name := range []string{"PATH", "lang", "LC_ALL", "SystemRoot", "XDG_CONFIG_HOME", "xdg_state_home"} {
+		if !AlwaysPassed(name) {
+			t.Errorf("%s is not always passed", name)
+		}
+	}
+	for _, name := range slices.Concat(System, Gate) {
+		if !AlwaysPassed(name) {
+			t.Errorf("%s is not always passed", name)
+		}
+	}
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ADA_KEY", "DOCKER_HOST", "XDG_DATA_HOME", "HRN_KEY"} {
+		if AlwaysPassed(name) {
+			t.Errorf("%s is always passed", name)
+		}
+	}
+}
+
 func TestReserved(t *testing.T) {
-	for _, name := range []string{"PATH", "path", "HOME", "SystemRoot", "XDG_CONFIG_HOME", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "HRN_ANYTHING", "LC_CTYPE", "HTTPS_PROXY", "GCM_CREDENTIAL_STORE", "AWS_PROFILE", "GOOGLE_CLOUD_PROJECT"} {
+	for _, name := range []string{"PATH", "path", "HOME", "SystemRoot", "XDG_CONFIG_HOME", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "HRN_ANYTHING", "LC_CTYPE", "HTTPS_PROXY", "GCM_CREDENTIAL_STORE", "AWS_PROFILE", "GOOGLE_CLOUD_PROJECT", "DOCKER_HOST", "docker_config", "CONTAINER_HOST", "CONTAINERS_CONF"} {
+		if !Reserved(name) {
+			t.Errorf("%s is not reserved", name)
+		}
+	}
+	for _, name := range Runtime {
 		if !Reserved(name) {
 			t.Errorf("%s is not reserved", name)
 		}

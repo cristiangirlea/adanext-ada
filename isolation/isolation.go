@@ -174,12 +174,6 @@ func Local(ctx context.Context) bool { v, _ := ctx.Value(localKey{}).(bool); ret
 // Isolated reports whether work started under ctx must run isolated.
 func (s Settings) Isolated(ctx context.Context) bool { return s.On() && !Local(ctx) }
 
-// runtimeEnv are what docker and podman read besides the system variables.
-var runtimeEnv = []string{
-	"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY",
-	"CONTAINER_HOST", "CONTAINERS_CONF", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-}
-
 // Run is the gate for one piece of work, each of whose calls starts a container of its own.
 type Run struct {
 	Gate execgate.Gate
@@ -270,7 +264,7 @@ func (s Settings) Prepare(host execgate.Gate, work, state string, without, hosts
 			return nil, fmt.Errorf("isolation cannot mount %s: the path holds a comma", path)
 		}
 	}
-	env, err := childenv.Build(append(append([]string{}, childenv.System...), runtimeEnv...), without)
+	env, err := childenv.Build(slices.Concat(childenv.System, childenv.Runtime), without)
 	if err != nil {
 		return nil, err
 	}
