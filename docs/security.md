@@ -19,7 +19,7 @@ boundary; the rest is checks that stop plausible accidents.
   read-only unless you turn `write` on. In a container it reaches only the hosts its job
   lists; as an account, only as far as the firewall rules you set up hold it.
 - **Work that cannot be isolated yet is not run outside.** While isolation is on, a
-  delegation from a chat channel or a schedule is refused and the knowledge review of
+  delegation from a chat channel, the desktop pages or a schedule is refused and the knowledge review of
   `ada serve` is skipped, since both start hrn on this computer.
 - **Ada itself runs as you, in every mode.** Its own tools (reading files under the
   configured roots, fetching a public page, MCP tools, memory) and its connections to model
@@ -113,7 +113,7 @@ yourself, such as a token for another tool, reach none of these programs.
 ## Isolation
 
 Scheduled script jobs can run isolated, in a container or as a low-privilege account;
-delegations from a chat channel or a schedule are then refused, and `ada serve` skips its
+delegations from a chat channel, the desktop pages or a schedule are then refused, and `ada serve` skips its
 knowledge review. The container setting:
 
 ```json
@@ -183,7 +183,7 @@ proxy's loopback port there.
   container it could not remove is tried again with the next script job. If Ada
   stopped during a job, the next script job removes that job's container and keeps its audit
   lines, once.
-- **Delegated hrn runs** started from a chat channel or a schedule are refused: hrn needs a
+- **Delegated hrn runs** started from a chat channel, the desktop pages or a schedule are refused: hrn needs a
   model's network and its agent programs, which an isolated run does not have yet. A
   delegation from `ada chat` at this computer runs as before. One asked for on the
   [desktop pages](desktop.md) is refused like a chat's: they continue the chats' session.

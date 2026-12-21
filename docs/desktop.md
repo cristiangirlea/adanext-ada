@@ -32,8 +32,8 @@ The link signs in one browser, once. The sign-in lasts 12 hours or until
   codes are not shown: ask the person for theirs and type it here. You can also
   remove a paired account. One listed in a channel's `allow` setting is paired
   again when `ada serve` next starts.
-- **Jobs:** scheduled jobs and their last 50 runs. Turn a job on or off, or
-  remove it. Add jobs with `ada schedule add`.
+- **Jobs:** scheduled jobs and their last 50 runs, with the hosts a script job
+  may reach when it runs isolated. Turn a job on or off, or remove it. Add jobs with `ada schedule add`.
 - **Facts:** what Ada remembers about the owner. Add one, or have Ada forget one.
 - **Proposals:** learning proposals waiting for a decision. Keep or reject them.
   To keep project knowledge, use `ada learn keep` with its version.

@@ -51,6 +51,7 @@ type jobView struct {
 	Spec    string    `json:"spec"`
 	Runs    string    `json:"runs"` // the prompt, or the program and its arguments
 	Target  string    `json:"target"`
+	Hosts   []string  `json:"hosts,omitempty"` // what an isolated script job may reach
 	Enabled bool      `json:"enabled"`
 	LastRun time.Time `json:"last_run,omitzero"`
 }
@@ -185,7 +186,11 @@ func (d Data) jobs() (any, error) {
 		if j.Kind == "script" {
 			what = quoteArgs(j.Argv)
 		}
-		view.Jobs = append(view.Jobs, jobView{terminal.Field(j.ID), terminal.Field(j.Name), terminal.Field(j.Kind), terminal.Field(j.Spec), what, terminal.Field(j.Target.String()), j.Enabled, j.LastRun})
+		var hosts []string
+		for _, h := range j.Hosts {
+			hosts = append(hosts, terminal.Field(h))
+		}
+		view.Jobs = append(view.Jobs, jobView{terminal.Field(j.ID), terminal.Field(j.Name), terminal.Field(j.Kind), terminal.Field(j.Spec), what, terminal.Field(j.Target.String()), hosts, j.Enabled, j.LastRun})
 	}
 	for _, r := range runs {
 		view.Runs = append(view.Runs, runView{terminal.Field(r.Job), r.Started, r.Finished, terminal.Field(r.Status), terminal.Text(r.Output), r.Delivered})

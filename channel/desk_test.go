@@ -199,20 +199,20 @@ func (w *deskWrite) Run(context.Context, json.RawMessage) (string, error) {
 	return "written", nil
 }
 
-// deskLocal records whether a turn counted as started at this computer.
-type deskLocal struct{ local, ran atomic.Bool }
+// deskIsolated records whether isolation would hold the turn's work, with a mode set.
+type deskIsolated struct{ isolated, ran atomic.Bool }
 
-func (*deskLocal) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "where"} }
-func (*deskLocal) Effect() tool.Effect     { return tool.Read }
-func (l *deskLocal) Run(ctx context.Context, _ json.RawMessage) (string, error) {
-	l.local.Store(isolation.Local(ctx))
+func (*deskIsolated) Spec() provider.ToolSpec { return provider.ToolSpec{Name: "where"} }
+func (*deskIsolated) Effect() tool.Effect     { return tool.Read }
+func (l *deskIsolated) Run(ctx context.Context, _ json.RawMessage) (string, error) {
+	l.isolated.Store(isolation.Settings{Mode: isolation.Container, Image: "alpine"}.Isolated(ctx))
 	l.ran.Store(true)
 	return "noted", nil
 }
 
 // The desktop shares the chats' session, so isolation treats its turns as started from outside.
-func TestDeskTurnsAreNotLocal(t *testing.T) {
-	where := new(deskLocal)
+func TestDeskTurnsAreIsolated(t *testing.T) {
+	where := new(deskIsolated)
 	tools := &tool.Registry{}
 	if err := tools.Add(where); err != nil {
 		t.Fatal(err)
@@ -225,11 +225,8 @@ func TestDeskTurnsAreNotLocal(t *testing.T) {
 	}, tools)
 	f.say("where am I")
 	f.until("an answer", func(v DeskView) bool { return idle(v) && len(v.Messages) == 3 })
-	if !where.ran.Load() || where.local.Load() {
-		t.Fatalf("ran = %v, local = %v", where.ran.Load(), where.local.Load())
-	}
-	if !(isolation.Settings{Mode: isolation.Container, Image: "alpine"}).Isolated(t.Context()) {
-		t.Fatal("work from outside this computer does not count as isolated")
+	if !where.ran.Load() || !where.isolated.Load() {
+		t.Fatalf("ran = %v, isolated = %v", where.ran.Load(), where.isolated.Load())
 	}
 }
 
