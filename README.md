@@ -105,7 +105,7 @@ example llama.cpp's `llama-server`) needs no key and no billing.
    `kind` `anthropic`) itself. Any endpoint other than `localhost` or a loopback or private IP
    address (a hostname counts as metered even on your own network) also needs
    `"allow_metered": true` and `api_key_env`, the name of the environment variable that holds
-   its key.
+   its key. Use a name of its own: a system variable such as `PATH` or `LANG` is refused.
 
 3. Chat, one message per line. Ctrl-C cancels a running turn; Ctrl-C between turns or end of
    input quits:

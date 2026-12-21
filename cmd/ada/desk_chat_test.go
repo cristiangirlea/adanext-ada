@@ -82,6 +82,7 @@ func startDeskChat(t *testing.T) *deskChat {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv("LANG", langKey)
 	s := channel.Service{WithoutEnv: []string{"LANG"}, Store: store, Loop: &loop.Loop{Provider: d.model, Tools: registry}, Owner: "owner", Idle: time.Hour, History: 40}
 	if d.Desk, err = s.NewDesk(); err != nil {
 		t.Fatal(err)

@@ -41,10 +41,28 @@ func TestLoadRefusesInvalidSettings(t *testing.T) {
 		{`{` + basic + `,"exec":{"shell":"bash"}}`, "unknown field"},
 		{`{` + basic + `,"isolation":{"mode":"container"}}`, "isolation.image is required"},
 		{`{` + basic + `,"isolation":{"mode":"container","image":"alpine","network":"host"}}`, "unknown field"},
+		{`{"providers":[{"name":"local","api_key_env":"LANG"}],"chat_provider":"local"}`, "api_key_env"},
+		{`{"providers":[{"name":"local","api_key_env":"xdg_state_home"}],"chat_provider":"local"}`, "api_key_env"},
 	} {
 		if _, err := Load(settingsFile(t, tc.settings)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("Load(%q) = %v, want %q", tc.settings, err, tc.want)
 		}
+	}
+}
+
+// A key under a name of its own loads; one under a name other programs always get is refused
+// without the error showing the key.
+func TestLoadProviderKeyNames(t *testing.T) {
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ADA_KEY", "HRN_KEY", "DOCKER_HOST"} {
+		if _, err := Load(settingsFile(t, `{"providers":[{"name":"local","api_key_env":"`+name+`"}],"chat_provider":"local"}`)); err != nil {
+			t.Errorf("api_key_env %s: %v", name, err)
+		}
+	}
+	const sentinel = "not-a-real-key-7f3a"
+	t.Setenv("XDG_STATE_HOME", sentinel)
+	_, err := Load(settingsFile(t, `{"providers":[{"name":"local","api_key_env":"XDG_STATE_HOME"}],"chat_provider":"local"}`))
+	if err == nil || !strings.Contains(err.Error(), "api_key_env") || strings.Contains(err.Error(), sentinel) {
+		t.Fatalf("Load = %v", err)
 	}
 }
 

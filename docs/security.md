@@ -96,8 +96,11 @@ key or token reaches a program only when that program is named as needing it:
 | hrn | The system variables; what hrn passes to the agents it runs (the user, the terminal, proxies, where each agent and toolchain keeps its files, Windows' program folders, the gemini and agy project and login settings, the claude model names); its own `HRN_` settings and Git Credential Manager's `GCM_` settings; `HRN_TENANT_TOKEN` and `HRN_SERVER_URL` for knowledge search; and `CLAUDE_CODE_OAUTH_TOKEN`, the claude plan login. Only with `allow_metered`: the API keys (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`) and where claude would send a per-token key (`ANTHROPIC_BASE_URL`, the Bedrock, Vertex and Foundry addresses, regions and profiles). |
 
 Every configured `api_key_env` is removed from hrn, script jobs, channel plugins and the
-sign-in browser ([What it does not cover yet](#what-it-does-not-cover-yet) says where it is
-not). An `HRN_` name that looks like a
+sign-in browser. MCP servers and learning's git get the system variables above whatever is
+configured (git sets its own `LC_ALL`), and the gate gets `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME`, so Ada refuses an `api_key_env` that names one of them, compared without
+case on every system.
+An `HRN_` name that looks like a
 credential (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH`) or holds an address
 (`_URL`), and a `GCM_` name that hrn would keep from its agents (one ending `_TOKEN`, `_KEY`,
 `_PAT` or `_AUTH`, or holding `SECRET`, `PASSWORD` or `PRIVATE_KEY`), does not reach
@@ -106,7 +109,9 @@ address stay with Ada. hrn's names compare without case on every system, as hrn 
 the other programs' compare without case on Windows only.
 
 A channel's token reaches its own plugin only: a manifest whose `secret_env` names any variable
-in the lists above, or any `HRN_`, `GCM_` or `LC_` name, is refused, and so are two channels
+in the lists above, any that a container runtime reads (`DOCKER_HOST`, `DOCKER_CONTEXT`,
+`DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `CONTAINER_HOST`, `CONTAINERS_CONF`,
+`XDG_RUNTIME_DIR`, `XDG_DATA_HOME`), or any `HRN_`, `GCM_` or `LC_` name, is refused, and so are two channels
 whose manifests name the same `secret_env`: neither starts. Other variables you set for
 yourself, such as a token for another tool, reach none of these programs.
 
@@ -401,12 +406,6 @@ yet](#what-it-does-not-cover-yet).
 - The gate's matching is textual: it stops plausible accidents, not a determined program
   (see [What text matching cannot stop](#what-text-matching-cannot-stop)). Without isolation
   a script runs with the OS permissions of the account running Ada.
-- The allowlist goes by name. A provider key kept under one of the system names
-  (`api_key_env` set to `LANG`, say) is not removed for MCP servers or learning's git, nor
-  under `XDG_CONFIG_HOME` or `XDG_STATE_HOME` for the gate. In container mode the runtime
-  also gets its own variables (`DOCKER_HOST`, `DOCKER_CONFIG`, `CONTAINER_HOST` and the
-  like), and a channel manifest that names one of those as its `secret_env` is not refused.
-  Keep every key and token under a name of its own.
 - Isolation covers script jobs. Ada's own tools and its connections to model providers and
   HTTP MCP servers run inside Ada, as you, in every mode: the read roots, the approvals and
   each tool's own checks limit them, and the egress proxy is not in their way.

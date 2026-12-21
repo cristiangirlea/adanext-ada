@@ -90,6 +90,7 @@ func TestChannelShowsDelegatedProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, _ := json.Marshal(map[string]string{"prompt": "look at the tests", "dir": root})
+	t.Setenv("LANG", langKey)
 	s := channel.Service{WithoutEnv: []string{"LANG"}, Store: store, Loop: &loop.Loop{Provider: delegateOnce{task}, Tools: registry}, Owner: "owner", Idle: time.Hour, History: 40, Status: func(string) {}}
 	f.startServer(func(ctx context.Context) error {
 		return s.Serve(ctx, f.dir, []channel.Settings{{Name: "echo", Enabled: true, Path: filepath.Join(f.dir, "ada-fake-channel"+filepath.Ext(os.Args[0])), Allow: []string{"alice"}}})
