@@ -185,7 +185,8 @@ proxy's loopback port there.
   lines, once.
 - **Delegated hrn runs** started from a chat channel or a schedule are refused: hrn needs a
   model's network and its agent programs, which an isolated run does not have yet. A
-  delegation from `ada chat` at this computer runs as before.
+  delegation from `ada chat` at this computer runs as before. One asked for on the
+  [desktop pages](desktop.md) is refused like a chat's: they continue the chats' session.
 - **The knowledge review** of `ada serve`, the sweep that proposes
   [project knowledge](learning.md#project-knowledge-from-delegated-runs), is skipped for the
   same reason, in container and in user mode: it would start an hrn run on this computer,

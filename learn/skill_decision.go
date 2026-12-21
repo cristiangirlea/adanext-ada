@@ -27,18 +27,18 @@ func (tx *transaction) changeSkill(p *Proposal, action string, now time.Time) er
 		if _, err := tx.root.Lstat(measureJournal(p.ID)); err == nil {
 			unlock, err := memory.TryMeasureLock(tx.root, p.ID)
 			if errors.Is(err, memory.ErrMeasuring) {
-				return fmt.Errorf("skill is %w", err)
+				return memory.Refusef("skill is %v", err)
 			}
 			if err != nil {
 				return err
 			}
 			unlock()
-			return fmt.Errorf("cleanup from an earlier measurement is pending and will be retried on the next command")
+			return memory.Refusal("cleanup from an earlier measurement is pending and will be retried on the next command")
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		if p.Measure == nil || p.Measure.Verdict != "better" {
-			return fmt.Errorf("skill requires a better measurement before keep")
+			return memory.Refusal("skill requires a better measurement before keep")
 		}
 		if err := tx.store.checkRepo(ctx, *p); err != nil {
 			return err
@@ -48,7 +48,7 @@ func (tx *transaction) changeSkill(p *Proposal, action string, now time.Time) er
 			return err
 		}
 		if tip != p.Measure.Commit {
-			return fmt.Errorf("branch changed outside Ada")
+			return memory.Refusal("branch changed outside Ada")
 		}
 		if err := verifyBlob(ctx, *p, tip); err != nil {
 			return err

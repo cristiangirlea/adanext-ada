@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
@@ -161,7 +160,7 @@ func (s Store) Add(j Job, now time.Time) (Job, error) {
 	return j, err
 }
 
-var errUnknownJob = errors.New("unknown schedule job")
+var errUnknownJob error = memory.Refusal("unknown schedule job")
 
 func (s Store) update(id string, change func(*Job) (save, remove bool, err error)) error {
 	return s.Memory.WithScheduleFiles(func(root *os.Root) error {
@@ -270,12 +269,12 @@ func (s Store) record(run Run) error {
 	})
 }
 
+// Runs returns the last n runs, newest first. It reads from the end, since the history only grows.
 func (s Store) Runs(n int) ([]Run, error) {
 	if n < 1 {
 		return nil, fmt.Errorf("run count must be positive")
 	}
 	var recent []Run
-	index := 0
 	err := s.Memory.WithScheduleFiles(func(root *os.Root) error {
 		f, err := root.Open("runs.jsonl")
 		if errors.Is(err, os.ErrNotExist) {
@@ -285,29 +284,38 @@ func (s Store) Runs(n int) ([]Run, error) {
 			return err
 		}
 		defer f.Close()
-		reader := bufio.NewReader(f)
-		for {
-			line, err := reader.ReadBytes('\n')
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return err
-			}
-			var r Run
-			if err = json.Unmarshal(line, &r); err != nil {
-				return fmt.Errorf("decode run: %w", err)
-			}
-			if len(recent) < n {
-				recent = append(recent, r)
-			} else {
-				recent[index] = r
-				index = (index + 1) % n
-			}
+		info, err := f.Stat()
+		if err != nil {
+			return err
 		}
-		return nil
+		pos, tail, complete := info.Size(), []byte(nil), false
+		for {
+			i := bytes.LastIndexByte(tail, '\n')
+			if i < 0 && pos > 0 {
+				size := min(pos, 64<<10)
+				pos -= size
+				chunk := make([]byte, size, int(size)+len(tail))
+				if _, err := f.ReadAt(chunk, pos); err != nil {
+					return err
+				}
+				tail = append(chunk, tail...)
+				continue
+			}
+			line := tail[i+1:]
+			// What follows the last newline is a line that was never finished.
+			if complete {
+				var r Run
+				if err := json.Unmarshal(line, &r); err != nil {
+					return fmt.Errorf("decode run: %w", err)
+				}
+				recent = append(recent, r)
+			}
+			complete = true
+			if i < 0 || len(recent) == n {
+				return nil
+			}
+			tail = tail[:i]
+		}
 	})
-	slices.Reverse(recent[:index])
-	slices.Reverse(recent[index:])
 	return recent, err
 }

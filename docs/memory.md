@@ -33,7 +33,7 @@ first user text message in that window. If the window contains only a turn's
 continuation, Ada extends it back to that turn's user text message.
 `ada sessions [-n N]` lists the owner's sessions, newest first, with their
 origins and first user line. Origins and the first line are printed as data:
-control and invisible format characters appear as escapes such as `\x1b`.
+control, invisible and blank-looking characters appear as escapes such as `\x1b`.
 
 ### Repeated session reads
 
@@ -128,8 +128,8 @@ not measure resident RAM, model calls or an end-to-end agent response.
 `profiles/<user>.json` and prints its ID. Ada encodes IDs that could be unsafe
 or ambiguous as filenames. Profile writers briefly hold `profile.lock`, so
 facts can be edited during a chat. Use `ada profile list` and `ada profile remove ID` to
-manage facts; `list` prints each fact with invisible format characters, such as
-bidi controls, as escapes. Keeping a [learning proposal](learning.md) in a paired chat
+manage facts; `list` prints each fact with invisible and blank-looking characters,
+such as bidi controls, as escapes. Keeping a [learning proposal](learning.md) in a paired chat
 also adds its fact. Each model request includes the current
 user's profile in its system prompt. Requests without a user include no
 profile. The limits are 40 facts, 300 UTF-8 bytes per fact and 4,000 bytes of

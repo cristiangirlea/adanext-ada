@@ -34,6 +34,8 @@ func TestLoadRefusesInvalidSettings(t *testing.T) {
 		{`{` + basic + `,"mcp_servers":[{"name":"writes","command":"must not run","effect":"delegate"}]}`, "must declare effect read or write"},
 		{`{` + basic + `,"budget":{"timeout":"tomorrow"}}`, "budget.timeout"},
 		{`{` + basic + `,"budget":{"unexpected":1}}`, "unknown field"},
+		{`{` + basic + `,"desktop":{"listen":"0.0.0.0:8095"}}`, "desktop.allow_network"},
+		{`{` + basic + `,"desktop":{"enabled":true,"token":"x"}}`, "unknown field"},
 		{`{` + basic + `} {}`, "settings"},
 		{`{` + basic + `,"exec":{"policy":"policy.json"}}`, "exec.policy must be an absolute path"},
 		{`{` + basic + `,"exec":{"shell":"bash"}}`, "unknown field"},

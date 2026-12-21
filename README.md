@@ -114,9 +114,10 @@ example llama.cpp's `llama-server`) needs no key and no billing.
    ada chat              # ./ada in a clone; -new starts a new session, -resume ID continues one
    ```
 
-`ada serve` runs the channel plugins, scheduled jobs and the learning-proposal sweep. Only one
-`ada chat` or `ada serve` can use a data directory at a time. Run `ada` alone for the full
-command list.
+`ada serve` runs the channel plugins, scheduled jobs and the learning-proposal sweep. It can
+also let you talk to Ada and manage her records [in your browser](docs/desktop.md), which is off
+by default. Only one `ada chat` or `ada serve` can use a data directory at a time. Run `ada` alone
+for the full command list.
 
 ## A real run
 
@@ -167,6 +168,7 @@ I read `notes/todo.txt`.
 - [Channels and pairing](docs/channels.md)
 - [Approvals](docs/approvals.md)
 - [Scheduled jobs](docs/schedule.md)
+- [Desktop pages](docs/desktop.md)
 - [Learning](docs/learning.md)
 - [Security: commands and isolation](docs/security.md)
 

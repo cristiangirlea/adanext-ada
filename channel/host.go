@@ -38,7 +38,9 @@ type Host struct {
 }
 
 func (s *Service) Serve(ctx context.Context, data string, settings []Settings) error {
-	s.users = map[string]*queue{}
+	s.mu.Lock()
+	s.users, s.serving = map[string]*queue{}, ctx
+	s.mu.Unlock()
 	s.hosts = make(map[string]*Host)
 	var failures []error
 	var hosts []*Host
@@ -72,7 +74,7 @@ func (s *Service) Serve(ctx context.Context, data string, settings []Settings) e
 		h.ctx, h.fail = context.WithCancelCause(ctx)
 		s.hosts[h.Name] = h
 	}
-	if len(hosts) == 0 && len(failures) == 0 && s.Scheduler == nil {
+	if len(hosts) == 0 && len(failures) == 0 && s.Scheduler == nil && s.desk == nil {
 		return fmt.Errorf("no enabled channels")
 	}
 	type result struct {
@@ -95,6 +97,7 @@ func (s *Service) Serve(ctx context.Context, data string, settings []Settings) e
 		go func() { defer close(finished); s.runLearning(run) }()
 		defer func() { stop(); <-finished }()
 	}
+	defer s.finish()
 	queueRecovered(hosts)
 	for _, h := range hosts {
 		go func() {
@@ -115,13 +118,18 @@ func (s *Service) Serve(ctx context.Context, data string, settings []Settings) e
 			report(r.name, r.err)
 		}
 	}
-	s.workers.Wait()
-	if s.Scheduler != nil && ctx.Err() == nil {
-		jobs, err := s.Scheduler.Store.List()
-		if err != nil {
-			return err
+	if ctx.Err() == nil {
+		// A broken channel must not close the desktop page.
+		stay := s.desk != nil
+		if s.Scheduler != nil && !stay {
+			s.workers.Wait()
+			jobs, err := s.Scheduler.Store.List()
+			if err != nil {
+				return err
+			}
+			stay = len(failures) == 0 || len(jobs) > 0
 		}
-		if len(failures) == 0 || len(jobs) > 0 {
+		if stay {
 			<-ctx.Done()
 		}
 	}
@@ -132,6 +140,14 @@ func (s *Service) Serve(ctx context.Context, data string, settings []Settings) e
 		return context.Cause(ctx)
 	}
 	return errors.Join(failures...)
+}
+
+// finish refuses new messages before it waits, since the desktop can still send some.
+func (s *Service) finish() {
+	s.mu.Lock()
+	s.users = nil
+	s.mu.Unlock()
+	s.workers.Wait()
 }
 
 func queueRecovered(hosts []*Host) {

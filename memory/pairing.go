@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -129,7 +130,7 @@ func (s *Store) Pair(code, owner string) (Pairing, error) {
 		var ok bool
 		p, ok = codes[code]
 		if !ok || p.Used || p.Channel == "cli" || !validOrigin(p.Channel, p.Chat, p.Sender) {
-			return fmt.Errorf("unknown or expired pairing code")
+			return Refusal("unknown or expired pairing code")
 		}
 		p.Used = true
 		codes[code] = p
@@ -237,4 +238,43 @@ func (s *Store) SyncAllow(channel string, allow []string, owner string) error {
 		}
 		return nil
 	})
+}
+
+// Link connects one chat account to a user.
+type Link struct{ Channel, Sender, User string }
+
+// Pairings lists the linked chat accounts and the requests still waiting for a code.
+// It leaves the codes out: typing one is how the owner shows it came from the person they expect.
+func (s *Store) Pairings() ([]Link, []Pairing, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, err := s.links()
+	if err != nil {
+		return nil, nil, err
+	}
+	var links []Link
+	for key, user := range saved {
+		channel, sender, ok := strings.Cut(key, "\x00")
+		if !ok || !ValidIdentity(channel) || !ValidIdentity(sender) || !ValidIdentity(user) {
+			return nil, nil, fmt.Errorf("invalid linked identity")
+		}
+		if channel != "cli" {
+			links = append(links, Link{channel, sender, user})
+		}
+	}
+	slices.SortFunc(links, func(a, b Link) int {
+		return cmp.Or(strings.Compare(a.Channel, b.Channel), strings.Compare(a.Sender, b.Sender))
+	})
+	codes, err := s.pairings(time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	var waiting []Pairing
+	for _, p := range codes {
+		if !p.Used {
+			waiting = append(waiting, p)
+		}
+	}
+	slices.SortFunc(waiting, func(a, b Pairing) int { return a.Expires.Compare(b.Expires) })
+	return links, waiting, nil
 }

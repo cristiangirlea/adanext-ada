@@ -13,6 +13,7 @@ import (
 
 	"github.com/cristiangirlea/adanext-ada/approval"
 	"github.com/cristiangirlea/adanext-ada/channel"
+	"github.com/cristiangirlea/adanext-ada/desktop"
 	"github.com/cristiangirlea/adanext-ada/hrnexec"
 	"github.com/cristiangirlea/adanext-ada/internal/execgate"
 	"github.com/cristiangirlea/adanext-ada/isolation"
@@ -42,6 +43,7 @@ type Settings struct {
 	WorkspaceRoots  []string           `json:"workspace_roots"`
 	HRN             HRNSettings        `json:"-"`
 	MCPServers      []tool.MCPConfig   `json:"mcp_servers"`
+	Desktop         desktop.Settings   `json:"desktop"`
 	Exec            execgate.Gate      `json:"exec"`
 	Isolation       isolation.Settings `json:"isolation"`
 }
@@ -257,7 +259,7 @@ func (s Settings) validate() error {
 			return err
 		}
 	}
-	return nil
+	return s.Desktop.Validate()
 }
 
 func (s *Settings) setDefaults() error {
