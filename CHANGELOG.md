@@ -16,6 +16,9 @@ All notable changes to this project are documented in this file. The format foll
 - hrn: a delegation can carry `retries` (up to 2) when you ask for them. It then asks for approval even in readonly mode, the approval shows the count, and the report covers every attempt (#84)
 - desktop: with `desktop.enabled`, `ada serve` shows pages in a browser on your computer, opened with a link from `ada desktop`. There you talk to Ada in the same conversation as your chats, answer the requests she makes there, and manage paired people, jobs, facts and learning proposals (#9)
 - channels: send `/hold` to keep Ada from delegating to hrn in that chat until you send `/release`; `ada chat` and the desktop take the same two commands, each with a hold of its own (#117)
+- schedule: a script job runs only through adanext-exec, and with `isolation.mode` `container` or `user` it runs in a container or as a low-privilege account, reaching only the hosts it lists. While isolation is on, a delegation asked for in a chat, on the desktop pages or by a schedule is refused and `ada serve` skips its knowledge review; `ada chat` at this computer delegates as before (#8)
+- channels: a channel's `egress` setting runs its plugin through a proxy that reaches only the hosts in its manifest (#8)
+- desktop: the jobs page shows the hosts a script job may reach (#8)
 
 ### Changed
 
@@ -44,6 +47,8 @@ All notable changes to this project are documented in this file. The format foll
 - cli: an unknown flag or a bad flag value is reported only as that one escaped line on stderr, no longer also on stdout with the name or value as typed; the warning logged when a delegated run cannot be recorded for knowledge review escapes the run ID and the error (#75)
 - channels: approval requests, learning offers and progress notes sent to a chat show invisible characters, such as bidi marks, as visible escapes, so the text above **Approve** can no longer read differently from what would run (#125)
 - cli: letters that look blank, such as Hangul fillers, and text hidden in variation selectors now print as visible escapes too (#125)
+- environment: every program Ada starts gets an allowlist of variables instead of Ada's whole environment, so a provider key or a channel token reaches only the program that needs it; this includes the browser opened for an HTTP MCP server's sign-in (#8)
+- settings: a provider's `api_key_env` that names a system variable such as `PATH` or `LANG`, or `XDG_CONFIG_HOME` or `XDG_STATE_HOME`, is refused, since some programs Ada starts get those names whatever is configured; a channel manifest whose `secret_env` names a container runtime variable such as `DOCKER_HOST` is refused too (#8)
 
 ## [0.1.1] - 2026-12-04
 
