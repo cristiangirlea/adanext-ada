@@ -236,7 +236,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		_, err := fmt.Fprintln(out, "ada", ada.Version())
 		return err
 	}
-	const usage = "usage: ada chat | serve | desktop | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | isolation | version"
+	const usage = "usage: ada chat | serve | desktop | schedule | channels | pair | unpair | profile | learn | sessions | approvals | search | recall | isolation | version"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -256,7 +256,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 		flags.IntVar(&n, "n", 20, "maximum number of sessions")
 	case "approvals":
 		flags.IntVar(&n, "n", 20, "maximum number of approvals")
-	case "profile", "search", "serve", "desktop", "channels", "pair", "unpair", "schedule", "learn":
+	case "profile", "search", "recall", "serve", "desktop", "channels", "pair", "unpair", "schedule", "learn":
 	default:
 		return errors.New(usage)
 	}
@@ -275,6 +275,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	settings, err := config.Load(*path)
 	if err != nil {
 		return err
+	}
+	if args[0] == "recall" {
+		return recallCommand(ctx, settings, flags.Args(), in, out)
 	}
 	if args[0] == "channels" {
 		if flags.NArg() != 0 {
