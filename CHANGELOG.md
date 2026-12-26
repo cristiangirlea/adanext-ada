@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- memory: [Search reviewed session evidence](docs/recall.md) with `ada recall`, reopen citations and prepare handoffs within one project. Local lexical search works offline. A separate opt-in enables embedding and reranking (#135).
+
 - tool: `ada chat` can call selected HTTP MCP tools after browser sign-in, which currently requires Windows. Reviewed contracts limit which result fields reach the model. `ada serve` reports and omits optional read-only HTTP servers (#89).
 - memory: Go callers can select the newest approved checks for a project brief by run order and show missing or conflicting outcomes separately (#104).
 - memory: Go callers can select approved Markdown lines alongside run summaries in a project brief. Reopening a citation rechecks access. Markdown selections also require the approved whole-file digest (#94).
