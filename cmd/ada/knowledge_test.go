@@ -47,7 +47,7 @@ func init() {
 			fmt.Printf(`{"v":1,"seq":3,"type":"event","attempt_id":%q,"run_id":%q,"event":{"kind":"tool_call","tool":"shell","text":"go test ./..."}}`+"\n", start.Attempt, firstRun)
 			seq++
 		}
-		fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s"}}`+"\n", seq, start.Attempt, firstRun, os.Getenv("HRN_TEST_RUN_STATUS"), secondRun)
+		fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%q,"result":{"status":%q,"final":"%s","error":%q}}`+"\n", seq, start.Attempt, firstRun, os.Getenv("HRN_TEST_RUN_STATUS"), secondRun, os.Getenv("HRN_TEST_RUN_ERROR"))
 		os.Exit(0)
 	}
 	if os.Args[1] != "knowledge" {

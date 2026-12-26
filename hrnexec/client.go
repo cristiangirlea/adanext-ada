@@ -79,9 +79,13 @@ func (in *EventInput) UnmarshalJSON(data []byte) error {
 }
 
 type Result struct {
+	// These fields come from the validated protocol stream, never from the result payload.
+	GateStopped  bool   `json:"-"`
+	Unknown      bool   `json:"-"`
 	RunID        string `json:"-"`
 	Status       string `json:"status"`
 	Final        string `json:"final"`
+	Error        string `json:"error,omitempty"`
 	Backend      string `json:"backend"`
 	Model        string `json:"model"`
 	InputTokens  int    `json:"input_tokens"`
@@ -107,6 +111,8 @@ type frame struct {
 type protocolReader struct {
 	scanner *bufio.Scanner
 	seq     uint64
+	// Keep evidence even if a later frame or the process wait fails.
+	attempt Result
 }
 
 func (r *protocolReader) next() (frame, error) {
@@ -230,6 +236,9 @@ func Run(ctx context.Context, opts Options, task Task, onEvent func(Event)) (Res
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// A failed write can still deliver a start. Only a matching rejection
+		// or a complete response settles the outcome.
+		reader.attempt.Unknown = true
 		close(starting)
 		defer close(startWritten)
 		if err := json.NewEncoder(stdin).Encode(startMessage{Type: "start", AttemptID: attemptID, Task: task}); err != nil {
@@ -250,15 +259,16 @@ func Run(ctx context.Context, opts Options, task Task, onEvent func(Event)) (Res
 		} else if errors.Is(err, io.EOF) {
 			err = fmt.Errorf("hrn exited before result: %w", err)
 		}
-		return Result{}, withStderr(err, tail)
+		return reader.attempt, withStderr(err, tail)
 	}
 	if forced.Load() && ctx.Err() != nil {
-		return Result{}, withStderr(ctx.Err(), tail)
+		return reader.attempt, withStderr(ctx.Err(), tail)
 	}
 	var exited *exec.ExitError
 	if waitErr != nil && !errors.As(waitErr, &exited) {
-		return Result{}, withStderr(fmt.Errorf("wait for hrn: %w", waitErr), tail)
+		return reader.attempt, withStderr(fmt.Errorf("wait for hrn: %w", waitErr), tail)
 	}
+	result.GateStopped = reader.attempt.GateStopped
 	return result, nil
 }
 
@@ -346,6 +356,7 @@ func readRun(r *protocolReader, onEvent func(Event), attemptID string, start fun
 		return Result{}, err
 	}
 
+	const gateStop = "gate: stopped: "
 	var runID, fatal string
 	var result *Result
 	for {
@@ -365,12 +376,16 @@ func readRun(r *protocolReader, onEvent func(Event), attemptID string, start fun
 		}
 		switch line.Type {
 		case "rejected":
+			if line.Sequence == 2 && line.AttemptID == attemptID && line.RunID == "" && line.Error.Code != "" {
+				r.attempt.Unknown = false
+			}
 			return Result{}, fmt.Errorf("hrn rejected the task (%s): %s", line.Error.Code, line.Error.Message)
 		case "accepted":
 			if runID != "" || line.AttemptID != attemptID || line.RunID == "" {
 				return Result{}, fmt.Errorf("invalid hrn accepted message")
 			}
 			runID = line.RunID
+			r.attempt.RunID = runID
 			if onEvent != nil {
 				onEvent(Event{Kind: EventAccepted, Text: runID})
 			}
@@ -379,6 +394,9 @@ func readRun(r *protocolReader, onEvent func(Event), attemptID string, start fun
 				return Result{}, fmt.Errorf("unexpected hrn %s identifiers", line.Type)
 			}
 			if line.Type == "event" {
+				if line.Event.Kind == "error" && strings.HasPrefix(line.Event.Text, gateStop) {
+					r.attempt.GateStopped = true
+				}
 				if onEvent != nil {
 					onEvent(line.Event)
 				}
@@ -386,6 +404,9 @@ func readRun(r *protocolReader, onEvent func(Event), attemptID string, start fun
 			}
 			if line.Result == nil || line.Result.Status == "" {
 				return Result{}, fmt.Errorf("hrn result is missing its status")
+			}
+			if strings.HasPrefix(line.Result.Error, gateStop) {
+				r.attempt.GateStopped = true
 			}
 			result = line.Result
 			result.RunID = runID

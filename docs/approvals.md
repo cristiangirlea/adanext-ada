@@ -59,7 +59,8 @@ cannot start, ends the turn as a refusal does, with a report of the run in
 place of the `Not run` answer (see [delegation](design.md#tools-and-delegation)).
 A delegation with a positive retry count requires approval even in `readonly`
 mode. The complete summary ends in ` retries=N` and approval covers exactly
-those restarts.
+those restarts. A command that may have run outside the gate stops the
+delegation even when retries were approved.
 While delegation is on hold in a chat (`/hold`), a delegation there is neither
 run nor asked about until `/release`.
 
