@@ -229,6 +229,12 @@ func (t Delegate) Run(ctx context.Context, raw json.RawMessage) (string, error) 
 		}
 		details = append(details, failed.Detail)
 		reports = append(reports, failed.Report)
+		if failed.stopRetries {
+			return "", &RunFailed{
+				Detail: strings.Join(details, "\n\n"),
+				Report: "Stopped.\n- " + strings.Join(reports, "\n- "),
+			}
+		}
 	}
 	report := "Stopped: the delegated run did not succeed, and I did not start it again.\n- " + reports[0]
 	if len(reports) > 1 {
@@ -253,6 +259,24 @@ func (t Delegate) attempt(ctx context.Context, task hrnexec.Task) (string, *RunF
 		}
 	})
 	progress.end(result.Status, err)
+	if result.GateStopped || result.Unknown {
+		warning := "The task outcome is unknown."
+		if result.GateStopped {
+			warning = "A command may have run outside the gate."
+		}
+		if result.RunID != "" {
+			warning = "hrn run " + ran.cleaner.clean(result.RunID, progressTool) + ". " + warning
+		}
+		warning += " Check the workspace before repeating the task."
+		if err != nil && ctx.Err() != nil {
+			return "", nil, fmt.Errorf("%s %w", warning, err)
+		}
+		return "", &RunFailed{
+			Detail:      warning + "\n" + ran.report(),
+			Report:      warning,
+			stopRetries: true,
+		}, nil
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", nil, fmt.Errorf("delegate to hrn: %w", err)

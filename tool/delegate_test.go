@@ -120,9 +120,17 @@ func runDelegateHelper() {
 	if after := os.Getenv("HRN_TEST_DELEGATE_HANG_AFTER"); after != "" && startsBefore() == after {
 		behaviour = "hang"
 	}
+	stream := os.Getenv("HRN_TEST_DELEGATE_STREAM")
+	switch stream {
+	case "unacknowledged":
+		os.Exit(0)
+	case "mismatch":
+		fmt.Println(`{"v":1,"seq":2,"type":"rejected","attempt_id":"other","error":{"code":"unsupported","message":"no"}}`)
+		os.Exit(2)
+	}
 	switch behaviour {
 	case "rejected":
-		fmt.Println(`{"v":1,"seq":2,"type":"rejected","error":{"code":"denied","message":"no"}}`)
+		fmt.Printf(`{"v":1,"seq":2,"type":"rejected","attempt_id":%q,"error":{"code":"denied","message":"no"}}`+"\n", start.AttemptID)
 		os.Exit(0)
 	case "noresult":
 		fmt.Printf(`{"v":1,"seq":2,"type":"accepted","attempt_id":%q,"run_id":"succeeded-run"}`+"\n", start.AttemptID)
@@ -172,7 +180,17 @@ func runDelegateHelper() {
 	if custom := os.Getenv("HRN_TEST_DELEGATE_FINAL"); custom != "" {
 		final = custom
 	}
-	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%s,"result":{"status":%q,"backend":"configured","final":%s}}`+"\n", seq, start.AttemptID, quotedRunID, status, mustJSON(final))
+	switch stream {
+	case "eof":
+		os.Exit(0)
+	case "truncated":
+		fmt.Print(`{"v":1,"seq":3,`)
+		os.Exit(0)
+	}
+	fmt.Printf(`{"v":1,"seq":%d,"type":"result","attempt_id":%q,"run_id":%s,"result":{"status":%q,"backend":"configured","final":%s,"error":%s}}`+"\n", seq, start.AttemptID, quotedRunID, status, mustJSON(final), mustJSON(os.Getenv("HRN_TEST_DELEGATE_ERROR")))
+	if stream == "trailing" {
+		fmt.Println("{")
+	}
 	os.Exit(0)
 }
 

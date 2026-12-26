@@ -60,6 +60,8 @@ type RunFailed struct {
 	Detail string
 	// Report is the turn's answer to the user.
 	Report string
+	// A further attempt could repeat a command that already ran.
+	stopRetries bool
 }
 
 func (e *RunFailed) Error() string { return e.Detail }

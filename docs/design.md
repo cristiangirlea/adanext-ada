@@ -96,7 +96,11 @@ Provider redirects are refused so the request stays on the configured endpoint.
   run, for when the user asked for retries. A delegation with retries asks
   for [approval](approvals.md) even in readonly mode, and the count is part of
   the approval summary (` retries=N`). The turn ends with every attempt's
-  report when all of them fail. A success after a failed attempt lists the
+  report when all of them fail. If hrn reports `gate: stopped: ` in an error
+  event or the result error, Ada ends the turn without retrying. A command
+  may have run outside the gate. Ada also stops if it may have sent the task
+  but cannot confirm the outcome. Check the workspace before repeating the task.
+  A success after a failed attempt lists the
   earlier attempts above its result, and so does the error of a turn canceled
   during a later attempt. Both say what the run executed, from its own event
   stream. Its shell commands (`Bash`, `PowerShell`, `shell`, `run_command`,

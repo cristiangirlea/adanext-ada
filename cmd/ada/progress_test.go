@@ -30,6 +30,25 @@ func fakeDelegatedRun(t *testing.T) {
 
 func TestChatShowsDelegatedProgress(t *testing.T) {
 	fakeDelegatedRun(t)
+	output, diag := chatDelegation(t)
+	want := "hrn run " + firstRun + " started\nhrn shell: go test ./...\nhrn run " + firstRun + " ended: ok\n"
+	if output != "Done.\n" || !strings.Contains(diag, want) {
+		t.Fatalf("stdout %q, stderr %q", output, diag)
+	}
+}
+
+func TestChatWarnsAfterGateStop(t *testing.T) {
+	fakeDelegatedRun(t)
+	t.Setenv("HRN_TEST_RUN_STATUS", "error")
+	t.Setenv("HRN_TEST_RUN_ERROR", "gate: stopped: command outside the gate")
+	output, diag := chatDelegation(t)
+	if !strings.Contains(output, "may have run") || !strings.Contains(output, firstRun) || strings.Contains(output, "try again") {
+		t.Fatalf("stdout %q, stderr %q", output, diag)
+	}
+}
+
+func chatDelegation(t *testing.T) (string, string) {
+	t.Helper()
 	root := t.TempDir()
 	task, _ := json.Marshal(map[string]string{"prompt": "look at the tests", "dir": root})
 	calls := 0
@@ -53,10 +72,7 @@ func TestChatShowsDelegatedProgress(t *testing.T) {
 	if err := run(t.Context(), []string{"chat", "-config", settings}, strings.NewReader("check\n"), &output, &diag); err != nil {
 		t.Fatal(err, diag.String())
 	}
-	want := "hrn run " + firstRun + " started\nhrn shell: go test ./...\nhrn run " + firstRun + " ended: ok\n"
-	if output.String() != "Done.\n" || !strings.Contains(diag.String(), want) {
-		t.Fatalf("stdout %q, stderr %q", output.String(), diag.String())
-	}
+	return output.String(), diag.String()
 }
 
 type delegateOnce struct{ task json.RawMessage }
