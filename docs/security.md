@@ -436,8 +436,10 @@ yet](#what-it-does-not-cover-yet).
   directory. Ada keeps only the gate's day files from it, at most 1 MiB per call or per proxy,
   and says so in the job's output and Ada's log when it had to leave the rest; read those
   lines as the gate's record of that container, not as proof.
-- Delegated hrn runs do not yet go through the gate; that waits for hrn to accept the gate per
-  task (cristiangirlea/harness#1015).
+- Ada's delegation tool does not yet require the hrn command gate. The protocol client can
+  request it per task, check the selected backend and mode before sending the task, and
+  verify the acknowledgement. This handshake does not isolate hrn or gate MCP tools.
+  Delegations from outside remain refused when isolation is enabled.
 - Without isolation, a program still runs as the account running Ada and can read the files
   that account can, including where a token is kept on disk. In container or user mode a script
   job cannot. In container mode a job reaches only the hosts it lists, over HTTPS; in user mode
