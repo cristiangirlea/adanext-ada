@@ -156,6 +156,10 @@ func TestMain(m *testing.M) {
 }
 
 func runHelperProcess(scenario string) {
+	if strings.HasPrefix(scenario, "gate_") {
+		gatePeer(strings.TrimPrefix(scenario, "gate_"))
+		os.Exit(0)
+	}
 	if !slices.Equal(os.Args[1:], []string{"exec", "--protocol", "v1"}) {
 		fmt.Fprintln(os.Stderr, "bad hrn command")
 		os.Exit(2)

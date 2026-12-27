@@ -48,6 +48,10 @@ type Task struct {
 	Mode    string `json:"mode"`
 	Timeout string `json:"timeout,omitempty"`
 	Purpose string `json:"purpose,omitempty"`
+
+	// CommandGate requests hrn's command gate for this start. It does not
+	// isolate the process or cover tools supplied by MCP servers.
+	CommandGate bool `json:"command_gate,omitempty"`
 }
 
 // EventAccepted is Ada's own first event, carrying the run ID once hrn accepts the task.
@@ -232,7 +236,7 @@ func Run(ctx context.Context, opts Options, task Task, onEvent func(Event)) (Res
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64<<10), lineLimit)
 	reader := protocolReader{scanner: scanner}
-	result, err := readRun(&reader, onEvent, attemptID, func() error {
+	result, err := readRun(&reader, task, onEvent, attemptID, func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -344,13 +348,16 @@ func watchCancellation(ctx context.Context, finished, starting, startWritten <-c
 	<-cancelDone
 }
 
-func readRun(r *protocolReader, onEvent func(Event), attemptID string, start func() error, closeInput func()) (Result, error) {
+func readRun(r *protocolReader, task Task, onEvent func(Event), attemptID string, start func() error, closeInput func()) (Result, error) {
 	hello, err := r.next()
 	if err != nil {
 		return Result{}, err
 	}
 	if hello.Type != "hello" || hello.Protocol != "v1" {
 		return Result{}, fmt.Errorf("expected hrn hello with protocol v1")
+	}
+	if task.CommandGate && !gateAvailable(r.scanner.Bytes(), task) {
+		return Result{}, fmt.Errorf("hrn command gate unavailable for the requested backend, mode or skills")
 	}
 	if err := start(); err != nil {
 		return Result{}, err
@@ -386,6 +393,11 @@ func readRun(r *protocolReader, onEvent func(Event), attemptID string, start fun
 			}
 			runID = line.RunID
 			r.attempt.RunID = runID
+			// A start is already on the wire. Keep Unknown and the run ID so
+			// the caller cannot treat a missing echo as a safe rejection.
+			if task.CommandGate && !gateConfirmed(r.scanner.Bytes(), task) {
+				return Result{}, fmt.Errorf("hrn did not confirm the requested command gate, backend and mode")
+			}
 			if onEvent != nil {
 				onEvent(Event{Kind: EventAccepted, Text: runID})
 			}
