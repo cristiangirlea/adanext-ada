@@ -62,6 +62,13 @@ func parseField(s string, low, high int) (field, error) {
 	return mask, nil
 }
 
+// Only a standalone wildcard with an optional step of one is unrestricted.
+// parseField has already validated the decimal step, including leading zeros.
+func unrestrictedDay(s string) bool {
+	step, stepped := strings.CutPrefix(s, "*/")
+	return s == "*" || stepped && strings.TrimLeft(step, "0") == "1"
+}
+
 // Next uses after's location so callers can evaluate the same spec across clock changes.
 func Next(spec string, after time.Time) (time.Time, error) {
 	parts := strings.Fields(spec)
@@ -87,13 +94,14 @@ func Next(spec string, after time.Time) (time.Time, error) {
 		}
 		fields[i] = f
 	}
+	bothDaysRestricted := !unrestrictedDay(parts[2]) && !unrestrictedDay(parts[4])
 	// Return zero for a match, otherwise advance to the next possible local minute.
 	advance := func(t time.Time) time.Duration {
 		weekday := int(t.Weekday())
 		dow := fields[4].has(weekday) || weekday == 0 && fields[4].has(7)
 		dom := fields[2].has(t.Day())
 		day := dom && dow
-		if parts[2] != "*" && parts[4] != "*" {
+		if bothDaysRestricted {
 			day = dom || dow
 		}
 		if !day || !fields[3].has(int(t.Month())) {
