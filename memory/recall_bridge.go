@@ -257,7 +257,7 @@ func vectorCandidates(rows []selectedEvent, idx recallIndex, query bridgeResult)
 	for _, row := range rows {
 		doc := idx.Docs[row.Ref]
 		if doc.Model == query.Model {
-			vec = append(vec, ranked{row, false, dot(doc.Vector, query.Vectors[0])})
+			vec = append(vec, ranked{row: row, score: dot(doc.Vector, query.Vectors[0])})
 		}
 	}
 	slices.SortFunc(vec, rankOrder)
@@ -289,7 +289,7 @@ func hybridOrder(a, b ranked) int {
 	return rankOrder(a, b)
 }
 
-func (r *Recall) hybrid(ctx context.Context, snap snapshot, rows []selectedEvent, idx recallIndex, q string, lex []ranked) ([]ranked, bool) {
+func (r *Recall) hybrid(ctx context.Context, snap snapshot, rows []selectedEvent, idx recallIndex, q string, lex []ranked, fact *factRequest) ([]ranked, bool) {
 	if !snap.grant.Bridge || !slices.ContainsFunc(rows, func(row selectedEvent) bool { return idx.Docs[row.Ref].Model != "" }) || r.unchanged(ctx, snap) != nil {
 		return lex, false
 	}
@@ -301,7 +301,7 @@ func (r *Recall) hybrid(ctx context.Context, snap snapshot, rows []selectedEvent
 	if !ok {
 		return lex, false
 	}
-	vec := vectorCandidates(rows, idx, query)
+	vec := fact.filter(vectorCandidates(rows, idx, query))
 	ordered := slices.Clone(lex) // Keep lexical fallback intact.
 	slices.SortFunc(ordered, hybridOrder)
 	// Reciprocal rank fusion. Preserve exact matches across both ranking stages.

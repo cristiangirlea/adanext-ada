@@ -227,6 +227,8 @@ func TestRecallSemanticSupport(t *testing.T) {
 	}
 	var maxBatch atomic.Int32
 	var incomplete atomic.Bool
+	var failRerank atomic.Bool
+	var rejectedRerank atomic.Bool
 	var interrupt atomic.Value
 	interrupt.Store(func(string) {})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,6 +271,8 @@ func TestRecallSemanticSupport(t *testing.T) {
 				case "queue depth":
 					v[1] = .6
 					v[2] = .6
+				case "how long does restart recovery take":
+					v[0] = .95
 				case "restart cost":
 					v[0] = .65
 				case "restart":
@@ -282,6 +286,11 @@ func TestRecallSemanticSupport(t *testing.T) {
 			}
 			result = map[string]any{"model": "sentence-transformers/all-MiniLM-L6-v2", "dimensions": 384, "vectors": vectors}
 		case "rerank":
+			if failRerank.Load() {
+				rejectedRerank.Store(true)
+				w.WriteHeader(503)
+				return
+			}
 			var ranks []map[string]int
 			for i, doc := range job.Input.Documents {
 				score := 0
@@ -305,6 +314,7 @@ func TestRecallSemanticSupport(t *testing.T) {
 		{"resuming after process failure", "quartz"},
 		{"close match", ""},
 		{"restart cost", ""},
+		{"how long does restart recovery take", ""},
 		{"queue depth", "again"},
 		{"one two three four five six seven eight nine ten", ""},
 	} {
@@ -339,6 +349,44 @@ func TestRecallSemanticSupport(t *testing.T) {
 		}
 	}
 	interrupt.Store(func(string) {})
+	// All documents tie on vector score. The oldest is the only one with
+	// a duration. It must survive both cutoffs even without lexical overlap.
+	duration := fixtureRecall(t)
+	duration.grant.Bridge = true
+	duration.add("hrn", "reported", "report", `{"final":"Archival processing `+strings.Repeat("detail ", 60)+`lasts 7 minutes","status":"done"}`)
+	for i := 0; i < 17; i++ {
+		duration.add("hrn", "reported", "report", fmt.Sprintf(`{"final":"Archival processing ticket %d","status":"done"}`, i))
+	}
+	if err := duration.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		n, err := duration.Embed(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	query := "how long does preservation take"
+	if got, err := duration.Search(ctx, query); err != nil || len(got.Hits) > 0 {
+		t.Fatal(got, err)
+	}
+	for _, mode := range []string{"hybrid", "lexical"} {
+		if mode == "lexical" {
+			failRerank.Store(true)
+			query = "how long does archival processing take"
+		}
+		got, err := duration.Hybrid(ctx, query)
+		if err != nil || got.Mode != mode || len(got.Hits) != 1 || got.Hits[0].Sequence != 1 || got.Hits[0].Origin != "assistant" || !strings.Contains(got.Hits[0].Text, "7 minutes") {
+			t.Fatal(got, err)
+		}
+	}
+	failRerank.Store(false)
+	if !rejectedRerank.Load() {
+		t.Fatal("fallback did not reach reranking")
+	}
 	// All older records have higher term frequency. For the eight-slot
 	// cutoff they also get a vector boost. For the sixteen-slot cutoff
 	// all document vectors are orthogonal to the query. In neither case
