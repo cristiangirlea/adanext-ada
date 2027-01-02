@@ -24,6 +24,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- [Session recall](docs/recall.md) now checks for a supporting value in each record for common English questions about counts, time, frequency, percentages and prices. Both search modes can return no answer when the value is missing (#147).
 - memory: [Search reviewed session evidence](docs/recall.md) matches more word forms and filters weak keyword matches. Lexical search stays the default. Optional hybrid search checks for missing qualifiers and puts the newest exact matches first (#143).
 
 - hrn: progress lines show the home folder as `~`, so a channel reply no longer carries the full path with the account name (#48)
