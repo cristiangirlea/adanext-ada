@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -160,7 +161,7 @@ func dot(a, b []float64) float64 {
 func embeddings(ctx context.Context, text []string) (bridgeResult, bool) {
 	res, ok := bridgeJob(ctx, "embed", map[string]any{"texts": text})
 	if !ok || res.Dimensions != 384 || len(res.Vectors) != len(text) ||
-		(res.Model != "hashing-bow-not-a-model" && res.Model != "sentence-transformers/all-MiniLM-L6-v2") {
+		(res.Model != "hashing-bow-not-a-model" && res.Model != recallEncoder) {
 		return bridgeResult{}, false
 	}
 	for _, v := range res.Vectors {
@@ -216,28 +217,96 @@ func (r *Recall) Embed(ctx context.Context) (int, error) {
 	return count, err
 }
 
+const (
+	recallEncoder    = "sentence-transformers/all-MiniLM-L6-v2"
+	queryBatch       = 8
+	strongMatch      = 0.45
+	weakMatch        = 0.30
+	distinctLead     = 0.08
+	qualifierPenalty = 0.08
+	// Allow rounding error when comparing differences of unit-vector
+	// dot products. The absolute admission floors remain unchanged.
+	marginEpsilon = 1e-12
+)
+
+// Probe whether dropping one word makes a document much more similar.
+// Keep the full query first and use one bounded job, including for long input.
+func queryTexts(q string) []string {
+	texts := []string{q}
+	parts := strings.Fields(q)
+	if len(parts) < 2 {
+		return texts
+	}
+	for i, word := range parts {
+		if filler(strings.ToLower(word)) {
+			continue
+		}
+		shorter := strings.Join(slices.Delete(slices.Clone(parts), i, i+1), " ")
+		if safeQuery(shorter) && !slices.Contains(texts, shorter) {
+			texts = append(texts, shorter)
+			if len(texts) == queryBatch {
+				break
+			}
+		}
+	}
+	return texts
+}
+
+func vectorCandidates(rows []selectedEvent, idx recallIndex, query bridgeResult) []ranked {
+	var vec []ranked
+	for _, row := range rows {
+		doc := idx.Docs[row.Ref]
+		if doc.Model == query.Model {
+			vec = append(vec, ranked{row, false, dot(doc.Vector, query.Vectors[0])})
+		}
+	}
+	slices.SortFunc(vec, rankOrder)
+	// Compare against the actual runner-up, even if it is below the floor.
+	// The demo's hashed word overlap has no semantic interpretation.
+	probe := query.Model == recallEncoder && len(query.Vectors) > 1
+	keep := vec[:0]
+	for i, item := range vec {
+		if item.score < strongMatch && (!probe || i > 0 || item.score < weakMatch ||
+			len(vec) > 1 && item.score-vec[1].score < distinctLead-marginEpsilon) {
+			break
+		}
+		if probe && slices.ContainsFunc(query.Vectors[1:], func(shorter []float64) bool {
+			return dot(idx.Docs[item.row.Ref].Vector, shorter)-item.score > qualifierPenalty+marginEpsilon
+		}) {
+			continue
+		}
+		keep = append(keep, item)
+	}
+	return keep
+}
+
+// Apply before either cutoff as well as after reranking. A relevance score
+// cannot tell which exact instruction is current.
+func hybridOrder(a, b ranked) int {
+	if a.exact && b.exact {
+		a.score, b.score = 0, 0
+	}
+	return rankOrder(a, b)
+}
+
 func (r *Recall) hybrid(ctx context.Context, snap snapshot, rows []selectedEvent, idx recallIndex, q string, lex []ranked) ([]ranked, bool) {
 	if !snap.grant.Bridge || !slices.ContainsFunc(rows, func(row selectedEvent) bool { return idx.Docs[row.Ref].Model != "" }) || r.unchanged(ctx, snap) != nil {
 		return lex, false
 	}
-	query, ok := embeddings(ctx, []string{q})
+	texts := []string{q}
+	if slices.ContainsFunc(rows, func(row selectedEvent) bool { return idx.Docs[row.Ref].Model == recallEncoder }) {
+		texts = queryTexts(q)
+	}
+	query, ok := embeddings(ctx, texts)
 	if !ok {
 		return lex, false
 	}
-	var vec []ranked
-	for _, row := range rows {
-		doc := idx.Docs[row.Ref]
-		if doc.Model != query.Model {
-			continue
-		}
-		if score := dot(doc.Vector, query.Vectors[0]); score >= 0.45 {
-			vec = append(vec, ranked{row, false, score})
-		}
-	}
-	slices.SortFunc(vec, rankOrder)
+	vec := vectorCandidates(rows, idx, query)
+	ordered := slices.Clone(lex) // Keep lexical fallback intact.
+	slices.SortFunc(ordered, hybridOrder)
 	// Reciprocal rank fusion. Preserve exact matches across both ranking stages.
 	fused := map[string]ranked{}
-	for _, list := range [][]ranked{lex, vec} {
+	for _, list := range [][]ranked{ordered, vec} {
 		for i, item := range list[:min(len(list), 16)] {
 			prior := fused[item.row.Ref]
 			item.score = prior.score + 1/float64(61+i)
@@ -249,7 +318,7 @@ func (r *Recall) hybrid(ctx context.Context, snap snapshot, rows []selectedEvent
 	for _, item := range fused {
 		pool = append(pool, item)
 	}
-	slices.SortFunc(pool, rankOrder)
+	slices.SortFunc(pool, hybridOrder)
 	pool = pool[:min(len(pool), 8)]
 	if len(pool) == 0 {
 		return pool, true
@@ -274,10 +343,10 @@ func (r *Recall) hybrid(ctx context.Context, snap snapshot, rows []selectedEvent
 		pool[*row.Index].score = *row.Score
 	}
 	slices.SortStableFunc(pool, func(a, b ranked) int {
-		if a.exact == b.exact && a.score == b.score {
+		if !a.exact && !b.exact && a.score == b.score {
 			return 0
 		}
-		return rankOrder(a, b)
+		return hybridOrder(a, b)
 	})
 	return pool, true
 }
