@@ -45,9 +45,10 @@ func (r *Recall) Open(ctx context.Context, ref string) (RecallHit, error) {
 }
 
 type ranked struct {
-	row   selectedEvent
-	exact bool
-	score float64
+	row     selectedEvent
+	exact   bool
+	score   float64
+	witness int // end of the supporting value in row.Text, if required
 }
 
 func rankOrder(a, b ranked) int {
@@ -174,7 +175,7 @@ func lexical(ctx context.Context, rows []selectedEvent, idx recallIndex, query s
 	for i, row := range rows {
 		exact := strings.Contains(strings.ToLower(row.Text), query) || strings.ToLower(row.Topic) == query
 		if exact || required > 0 && matched[i] >= required || description && distinctive[i] {
-			list = append(list, ranked{row, exact, scores[i]})
+			list = append(list, ranked{row: row, exact: exact, score: scores[i]})
 		}
 	}
 	slices.SortFunc(list, rankOrder)
@@ -207,9 +208,10 @@ func (r *Recall) search(ctx context.Context, q string, hybrid bool) (RecallResul
 		rows = append(rows, row)
 	}
 	conflict := conflicts(rows)
-	list := lexical(ctx, rows, idx, q)
+	fact := requestedFact(q)
+	list := fact.filter(lexical(ctx, rows, idx, q))
 	if hybrid {
-		if ranked, ok := r.hybrid(ctx, snap, rows, idx, q, list); ok {
+		if ranked, ok := r.hybrid(ctx, snap, rows, idx, q, list, fact); ok {
 			list = ranked
 			result.Mode = "hybrid"
 		}
@@ -218,7 +220,10 @@ func (r *Recall) search(ctx context.Context, q string, hybrid bool) (RecallResul
 	for _, m := range list[:min(len(list), 8)] {
 		hit := m.row.hit(false)
 		lower := strings.ToLower(m.row.Text)
-		if at := strings.Index(lower, match); at > 0 {
+		if m.witness > 0 {
+			_, size := utf8.DecodeLastRuneInString(m.row.Text[:m.witness])
+			hit.Text = excerpt(m.row.Text, m.witness-size)
+		} else if at := strings.Index(lower, match); at > 0 {
 			// Lowercasing preserves rune count but can change the byte length.
 			n := utf8.RuneCountInString(lower[:at])
 			for pos := range m.row.Text {

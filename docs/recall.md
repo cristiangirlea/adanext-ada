@@ -53,7 +53,11 @@ Search returns at most eight excerpts with opaque Ref values. Reopen for the ful
 
 For descriptions, one distinctive term can also qualify. It must have at least four characters and occur in at most one record or ten percent of the current selection, whichever is greater. Ada treats four or more distinct content words as descriptive. For three it looks for a function word after the first content word or a word of at least six bytes ending in `ing` or `ed`. These rules can miss synonyms or match a shared topic too broadly. Try the exact identifier where available. Legacy `ada search` is unchanged.
 
-No match gives no-answer. A match is a quotation that may still lack the requested fact. Check the original before drawing a conclusion. Older revisions are counted and withheld. Distinct values for a check, decision or knowledge topic of the same kind mark a conflict. The digest withholds disputed findings until the operator reconciles the selection. It quotes the first objective, latest next action and up to four distinct recent entries per other group. Missing evidence stays absent.
+For some English questions both search modes require a clue in the record itself. For example, "how long did the export take" can match "export finished in twelve minutes". A ticket number alone does not qualify. Ada checks candidates before limiting results and centers the excerpt on the first supporting value. This applies even to exact question matches. If none qualify the result is no-answer.
+
+The rules recognize common forms of "how many", "how long", "how often", percentage and price questions. They can miss unusual units or indirect answers. An unrelated value of the right kind in the same record can still pass. Other questions and keyword searches keep the usual matching rules. A match is a quotation. Check the original before drawing a conclusion. These checks do not change the source or approval of any record.
+
+Older revisions are counted and withheld. Distinct values for a check, decision or knowledge topic of the same kind mark a conflict. The digest withholds disputed findings until the operator reconciles the selection. It quotes the first objective, latest next action and up to four distinct recent entries per other group. Missing evidence stays absent.
 
 ## Optional local embedding and reranking
 
