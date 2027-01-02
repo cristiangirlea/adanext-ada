@@ -10,9 +10,13 @@ Use `every 90m` for elapsed time (minimum one minute), or five local-time cron
 fields: minute (0–59), hour (0–23), day of month (1–31), month (1–12) and
 day of week (0–7, Sunday is 0 or 7). Fields accept `*`, numbers, inclusive
 ranges, comma-separated lists, and steps such as `*/15` or `8-18/2`.
-When both day fields are restricted, either can match. With fixed hours, a
-job scheduled in a skipped hour runs once when the clock jumps forward. In
-a repeated hour, it runs only at the first occurrence of the scheduled time.
+When both day fields are restricted, either can match. A day field of `*`,
+`*/1` or an equivalent spelling such as `*/01` is unrestricted. For example,
+`0 0 */1 * 1` runs at midnight on Mondays only.
+
+With fixed hours, a job scheduled in a skipped hour runs once when the clock
+jumps forward. In a repeated hour, it runs only at the first occurrence of
+the scheduled time.
 Wildcard or stepped hour fields follow the clock minute by minute, skipping
 missing times and matching both occurrences of repeated times.
 
