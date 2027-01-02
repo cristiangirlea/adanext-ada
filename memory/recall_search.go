@@ -3,7 +3,6 @@ package memory
 import (
 	"cmp"
 	"context"
-	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -61,29 +60,120 @@ func rankOrder(a, b ranked) int {
 	return cmp.Or(cmp.Compare(b.score, a.score), b.row.Time.Compare(a.row.Time), cmp.Compare(b.row.Sequence, a.row.Sequence), strings.Compare(a.row.Ref, b.row.Ref))
 }
 
+// Ignore common question scaffolding for partial matches only. Exact phrases
+// and topic names still use the original query.
+func filler(w string) bool {
+	switch w {
+	case "a", "an", "the", "of", "for", "to", "with", "by", "from", "at", "and", "in", "on",
+		"what", "which", "who", "where", "when", "how", "why", "is", "was", "were", "are",
+		"do", "did", "does", "can", "we", "our", "it", "has", "have", "had":
+		return true
+	}
+	return false
+}
+
+// Probe the existing hashed index for common English inflections.
+// One query word can contribute at most one match, even if both forms occur.
+func termForms(w string) []string {
+	forms := []string{sumRecall([]byte(w))}
+	if len(w) < 4 || strings.Trim(w, "abcdefghijklmnopqrstuvwxyz") != "" {
+		return forms
+	}
+	base := w
+	switch {
+	case strings.HasSuffix(w, "ies") && len(w) > 5:
+		base = strings.TrimSuffix(w, "ies") + "y"
+	case strings.HasSuffix(w, "ss"), strings.HasSuffix(w, "us"), strings.HasSuffix(w, "is"):
+		return forms
+	case strings.HasSuffix(w, "s"):
+		base = strings.TrimSuffix(w, "s")
+	case strings.HasSuffix(w, "ing") && len(w) >= 7:
+		base = strings.TrimSuffix(w, "ing")
+		forms = append(forms, sumRecall([]byte(base+"e")))
+	case strings.HasSuffix(w, "ied") && len(w) >= 6:
+		base = strings.TrimSuffix(w, "ied") + "y"
+	case strings.HasSuffix(w, "ed") && len(w) >= 6:
+		base = strings.TrimSuffix(w, "ed")
+		forms = append(forms, sumRecall([]byte(base+"e")))
+	}
+	if base != w {
+		forms = append(forms, sumRecall([]byte(base)))
+	}
+	variants := []string{base + "s", base + "ed", base + "ing"}
+	if strings.HasSuffix(base, "y") && !strings.ContainsRune("aeiou", rune(base[len(base)-2])) {
+		variants[0] = strings.TrimSuffix(base, "y") + "ies"
+		variants[1] = strings.TrimSuffix(base, "y") + "ied"
+	} else if strings.HasSuffix(base, "e") {
+		variants[1] = base + "d"
+		variants[2] = strings.TrimSuffix(base, "e") + "ing"
+	}
+	for _, v := range variants {
+		if v != w {
+			forms = append(forms, sumRecall([]byte(v)))
+		}
+	}
+	return forms
+}
+
 func lexical(ctx context.Context, rows []selectedEvent, idx recallIndex, query string) []ranked {
 	query = strings.ToLower(strings.TrimSpace(query))
 	var list []ranked
 	scores := make([]float64, len(rows))
-	for _, term := range slices.Sorted(maps.Keys(terms(ctx, query))) {
+	matched := make([]int, len(rows))
+	distinctive := make([]bool, len(rows))
+	seen := map[string]bool{}
+	linked, inflected := false, false
+	tokens(ctx, query, func(w string, _ int) {
+		if filler(w) {
+			// A leading "what is the" does not make a short topic phrase
+			// descriptive. Look for connecting words after the first term.
+			if len(seen) > 0 {
+				linked = true
+			}
+			return
+		}
+		if seen[w] {
+			return
+		}
+		seen[w] = true
+		if len(w) >= 6 && (strings.HasSuffix(w, "ing") || strings.HasSuffix(w, "ed")) {
+			inflected = true
+		}
+		forms := termForms(w)
 		df := 0
-		for _, row := range rows {
-			if idx.Docs[row.Ref].Terms[term] > 0 {
+		counts := make([]int, len(rows))
+		for i, row := range rows {
+			doc := idx.Docs[row.Ref]
+			for _, term := range forms {
+				counts[i] = max(counts[i], doc.Terms[term])
+			}
+			if counts[i] > 0 {
 				df++
 			}
 		}
 		if df == 0 {
-			continue
+			return
 		}
-		for i, row := range rows {
-			if tf := idx.Docs[row.Ref].Terms[term]; tf > 0 {
+		rare := utf8.RuneCountInString(w) >= 4 && df <= max(1, len(rows)/10)
+		for i, tf := range counts {
+			if tf > 0 {
+				distinctive[i] = distinctive[i] || rare
+				matched[i]++
 				scores[i] += (1 + math.Log(float64(tf))) * math.Log1p(float64(len(rows))/float64(df))
 			}
 		}
+	})
+	// Short queries often name a topic plus an essential qualifier.
+	// In a description, one uncommon word can be the only lexical anchor
+	// left after rephrasing. Do not extend this to short keyword lookups.
+	required := len(seen)
+	description := required >= 4 || required >= 3 && (linked || inflected)
+	if required >= 4 {
+		required = (required + 1) / 2
 	}
 	for i, row := range rows {
 		exact := strings.Contains(strings.ToLower(row.Text), query) || strings.ToLower(row.Topic) == query
-		if scores[i] > 0 || exact {
+		if exact || required > 0 && matched[i] >= required || description && distinctive[i] {
 			list = append(list, ranked{row, exact, scores[i]})
 		}
 	}
