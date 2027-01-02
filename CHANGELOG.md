@@ -24,6 +24,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- memory: [Search reviewed session evidence](docs/recall.md) matches more word forms and filters weak keyword matches. Lexical search stays the default. Optional hybrid search checks for missing qualifiers and puts the newest exact matches first (#143).
+
 - hrn: progress lines show the home folder as `~`, so a channel reply no longer carries the full path with the account name (#48)
 
 ### Fixed
